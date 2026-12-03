@@ -22,6 +22,31 @@ if let i = args.firstIndex(of: "--clean"), args.count > i + 2 {
     }
     dispatchMain()
 }
+if let i = args.firstIndex(of: "--rewrite"), args.count > i + 3 {
+    // Debug helper: --rewrite claude shorter|friendlier|professional|prompt|polish|"edit:what to change" "text"
+    // Prints what the AI sent back before the safety checks, then the checked result.
+    Task {
+        let provider = Provider(rawValue: args[i + 1]) ?? .claude
+        let name = args[i + 2], text = args[i + 3]
+        let mode: Mode
+        switch name {
+        case "shorter": mode = .shorter
+        case "friendlier": mode = .friendlier
+        case "professional": mode = .professional
+        case "prompt": mode = .prompt
+        case "polish": mode = .polish
+        default: mode = .edit(String(name.dropFirst(name.hasPrefix("edit:") ? 5 : 0)))
+        }
+        let raw = (try? await Cleaner.ask(provider, prompt: "<\(mode.tag)>\(text)</\(mode.tag)>",
+                                          instructions: mode.instructions(words: [], fixNames: provider.isCloud))) ?? "(no reply)"
+        print("RAW: \(raw)")
+        print("length ok: \(mode.accepts(input: text, output: raw))  added names: \(Cleaner.addedNames(input: text, output: raw, allowed: []))")
+        do { print("RESULT: \(try await Cleaner.run(text, mode: mode, provider: provider, words: []))") }
+        catch { print("ERROR: \(error.localizedDescription)") }
+        exit(0)
+    }
+    dispatchMain()
+}
 if let i = args.firstIndex(of: "--transcribe"), args.count > i + 1 {
     // Debug helper: --transcribe file.wav [words,comma,separated]
     Task {
@@ -47,8 +72,14 @@ if let i = args.firstIndex(of: "--set-cleanup") {
         print("Usage: --set-cleanup apple|claude|chatgpt|grok|off")
         exit(2)
     }
+    #if LEGACY
+    if engine == .apple {
+        print("Apple cleanup needs a newer Mac. Pick claude, chatgpt, grok, or off.")
+        exit(2)
+    }
+    #endif
     Settings.cleanupEngine = engine
-    UserDefaults.standard.set((PolishEngine(rawValue: engine.rawValue) ?? .apple).rawValue, forKey: Settings.Key.polishEngine)
+    UserDefaults.standard.set((PolishEngine(rawValue: engine.rawValue) ?? .fallback).rawValue, forKey: Settings.Key.polishEngine)
     UserDefaults.standard.synchronize()
     print("Cleanup set to \(engine.label)")
     exit(0)

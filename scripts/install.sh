@@ -16,9 +16,19 @@ if [ "${1:-}" = "--cleanup" ]; then
 fi
 
 echo "==> Checking this Mac"
-[ "$(uname -m)" = "arm64" ] || fail "Prosperity Voice needs a Mac with Apple Silicon (M1 or newer)."
+# Newer Macs (Apple Silicon, macOS 27+) get Apple's speech engine. Older Macs (Intel, or macOS 13.3
+# to 26) get the Whisper build: same app, no Apple cleanup. scripts/build.sh picks the same way.
 major=$(sw_vers -productVersion | cut -d. -f1)
-[ "$major" -ge 27 ] || fail "Prosperity Voice needs macOS 27 or newer (this Mac has $(sw_vers -productVersion))."
+minor=$(sw_vers -productVersion | cut -d. -f2)
+if [ "$major" -lt 13 ] || { [ "$major" -eq 13 ] && [ "${minor:-0}" -lt 3 ]; }; then
+  fail "Prosperity Voice needs macOS 13.3 or newer (this Mac has $(sw_vers -productVersion))."
+fi
+older=0
+if [ "$(uname -m)" != "arm64" ] || [ "$major" -lt 27 ]; then
+  older=1
+  echo "This Mac gets the older-Mac build (Whisper speech engine). The first install downloads about 215 MB."
+  [ "$cleanup" = "apple" ] && fail "Apple cleanup needs Apple Silicon and macOS 27 or newer. Use --cleanup claude, chatgpt, grok, or off."
+fi
 if ! xcode-select -p >/dev/null 2>&1 || ! xcrun --find swiftc >/dev/null 2>&1; then
   fail "Apple's Command Line Tools are missing. Run: xcode-select --install   (click Install, wait for it to finish, then run this script again)."
 fi
@@ -50,6 +60,8 @@ if [ -n "$cleanup" ]; then
 elif [ -n "$found" ]; then
   echo "Found:$found. On first launch Prosperity Voice uses the first of Claude, ChatGPT (codex), Grok"
   echo "that is installed, on your own subscription. Change it any time in Settings."
+elif [ "$older" = 1 ]; then
+  echo "No Claude, ChatGPT (codex), or Grok tool found. Your words are pasted without cleanup."
 else
   echo "No Claude, ChatGPT (codex), or Grok tool found. Cleanup uses Apple's free AI on this Mac."
   echo "To use one of those instead, install its tool, log in, and pick it in Prosperity Voice > Settings."

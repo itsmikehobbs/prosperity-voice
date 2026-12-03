@@ -112,7 +112,13 @@ dictation took 7 s instead of 19 s. It still edits lightly compared with Sonnet 
 
 ## Rebuilding
 
-Needs macOS 27 on Apple Silicon and the Command Line Tools (full Xcode not required).
+Needs the Command Line Tools (full Xcode not required). Two builds come from the same code
+(`scripts/build.sh` picks): Apple Silicon with macOS 27+ gets Apple's speech engine; Intel or
+macOS 13.3 to 26 gets the older-Mac build (`-D LEGACY`: `Sources/WhisperTranscriber.swift` replaces
+`LiveTranscriber.swift`, whisper.cpp's prebuilt framework is downloaded and checked, no Apple
+cleanup, the transcript arrives at stop). `PV_ENGINE=whisper` forces that build on a newer Mac and
+`PV_ARCH=x86_64` builds it for Intel (runs under Rosetta), both for testing. Added 2026-12-03 and
+tested only on macOS 27.2 that way: not yet run on a real older Mac or with an older Xcode.
 
 ```bash
 scripts/build.sh            # compile + quick self-test
@@ -181,3 +187,14 @@ A keyboard app (Android `InputMethodService`), Kotlin, no UI libraries. Package
   13 s (658 of 677 words); the keyboard typed a dictation into a text box. Not tested: a real
   phone, Gemini Nano (needs a supported phone), Gemini cloud cleanup (needs a key).
 
+
+## Rewrites, talk to edit, prompt mode (Mac, added 2026-12-03)
+
+- Three more Services beside Polish: Make Shorter, Make Friendlier, Make More Professional (`Mode.shorter`, `.friendlier`, `.professional`).
+- Talk to edit: Fn + Control. What is said is the instruction (`Mode.edit`), the selection is read with Accessibility (or a ⌘C, clipboard put back), and the result is pasted over it.
+- Prompt mode: Fn + Option. The transcript becomes a clear prompt for an AI assistant (`Mode.prompt`).
+- All of these use the Polish AI choice. `Hotkey.intent` holds which kind of recording it is.
+- The name guard is off for talk to edit and prompt mode (an edit can ask for new names; a prompt's lists look like names).
+- `--rewrite claude shorter "text"` shows the AI's raw reply and the checked result.
+- Self-test with `--claude` covers all of them. Not yet tested by hand: the real Fn + Control and Fn + Option keys, reading the selection in real apps, and pasting over it.
+- Windows and Android don't have these yet.

@@ -20,6 +20,8 @@ final class PanelModel: ObservableObject {
     @Published var mode: Mode = .hidden
     @Published var levels: [Float] = Array(repeating: 0, count: 18)
     @Published var handsFree = false
+    /// "edit selection" or "prompt" while recording for one of those; empty for plain dictation.
+    @Published var intentLabel = ""
     @Published var startedAt = Date()
 
     var onFinish: (() -> Void)?
@@ -58,6 +60,7 @@ final class RecordingPanel {
         hideWork?.cancel()
         model.levels = Array(repeating: 0, count: model.levels.count)
         model.handsFree = handsFree
+        model.intentLabel = ""
         model.startedAt = Date()
         model.mode = .recording
         present()
@@ -140,6 +143,9 @@ struct PillView: View {
             Text(String(format: "%d:%02d", s / 60, s % 60))
                 .monospacedDigit()
                 .foregroundStyle(Brand.gray)
+        }
+        if !model.intentLabel.isEmpty {
+            Text(model.intentLabel).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(Brand.yellow)
         }
         if model.handsFree {
             Text("hands-free").font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(Brand.yellow)

@@ -29,7 +29,7 @@ and self-corrections) uses one AI the user picks, on their own account:
 | Claude (Sonnet 5.5) | Claude Code (`claude`), Claude subscription | `claude -p "say ok"` prints a short answer |
 | ChatGPT (Sol 6.1) | OpenAI Codex CLI (`codex`, 0.162+), ChatGPT plan | `codex login status` says logged in |
 | Grok (4.7) | xAI's `grok` CLI, logged in with `grok login` | Settings > Test cleanup AI |
-| Apple (Mac only) | Nothing: free, Apple Intelligence | Settings > Test cleanup AI |
+| Apple (newer Macs only: Apple Silicon, macOS 27+) | Nothing: free, Apple Intelligence | Settings > Test cleanup AI |
 | Off | Nothing: pastes the raw transcript | |
 
 **Agents: before installing, ask the user which one they want.** Say which of these tools are
@@ -39,6 +39,8 @@ Apple on a Mac (free); on Windows, Off is the only no-subscription choice. Pass 
 install script (`--cleanup <choice>` on Mac, `-Cleanup <choice>` on Windows; choices: `claude`,
 `chatgpt`, `grok`, `apple` (Mac only), `off`). If they pick a tool that isn't installed, offer to
 install it and help them log in, or pick another. Don't install an AI tool they didn't ask for.
+On an older Mac (Intel, or macOS before 27) Apple isn't a choice: offer `claude`, `chatgpt`, `grok`,
+or `off`.
 
 Without a choice, a new install picks the first of Claude, ChatGPT, Grok that is installed; with
 none, a Mac uses Apple and Windows pastes uncleaned text. Updates keep the current choice. The user
@@ -47,10 +49,18 @@ can switch any time in Settings (menu bar or tray icon > Settings), which also h
 
 ## Mac
 
-Needs: a Mac with Apple Silicon (M1 or newer) and macOS 27 or newer.
+Needs: macOS 13.3 or newer, on Apple Silicon or Intel. The install script builds the right version
+by itself:
+- **Newer Mac** (Apple Silicon and macOS 27 or newer): Apple's speech engine, and Apple's free
+  cleanup is available.
+- **Older Mac** (Intel, or macOS 13.3 to 26): the Whisper speech engine (the same one the Windows
+  app uses). The first install downloads about 215 MB (the engine and its speech model). Apple
+  cleanup isn't available, and the words appear after the user lets go, not while they talk, so a
+  long dictation takes a little longer.
 
-1. **Check the Mac.** Run `uname -m` (must be `arm64`) and `sw_vers -productVersion` (must be 27
-   or higher). If not, stop: this Mac can't run Prosperity Voice.
+1. **Check the Mac.** Run `sw_vers -productVersion` (must be 13.3 or higher). If not, stop: this
+   Mac can't run Prosperity Voice. Run `uname -m` and tell the user which version they get
+   (`arm64` with macOS 27 or higher is the newer Mac; anything else is the older Mac).
 2. **Build tools.** Run `xcode-select -p`. If it fails, run `xcode-select --install`, tell the user
    to click **Install** in the window that opens and wait until it finishes (several minutes), then
    run `xcode-select -p` again.
@@ -71,7 +81,7 @@ Needs: a Mac with Apple Silicon (M1 or newer) and macOS 27 or newer.
      dictation when they hold Fn.
 6. **Cleanup AI.** Check the chosen AI is logged in (see "Cleanup AI choices"), and tell the user
    which AI cleans up their text and that they can change it in Settings.
-7. **Better Apple cleanup (only if they chose Apple).** Run
+7. **Better Apple cleanup (only if they chose Apple, newer Macs only).** Run
    `open ~/prosperity-voice/ios/"Prosperity Voice Helper.shortcut"` yourself and tell them to click
    **Add Shortcut**. This lets the app use Apple's stronger Private Cloud model.
 8. **Test (the user does this; an agent can't).** Tell the user: click in any text box, hold **Fn**, say a sentence, let go. The

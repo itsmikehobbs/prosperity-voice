@@ -39,6 +39,14 @@ enum CleanupEngine: String, CaseIterable, Identifiable {
     case apple, claude, chatgpt, grok, off
     var id: String { rawValue }
     var provider: Provider? { Provider(rawValue: rawValue) }
+    #if LEGACY
+    /// Older Macs have no Apple Intelligence: with no AI tool installed, the raw transcript is pasted.
+    static let fallback = CleanupEngine.off
+    static var choices: [CleanupEngine] { allCases.filter { $0 != .apple } }
+    #else
+    static let fallback = CleanupEngine.apple
+    static var choices: [CleanupEngine] { allCases }
+    #endif
     var label: String {
         switch self {
         case .apple: return "Apple (Private Cloud, ~1 sec)"
@@ -55,6 +63,13 @@ enum PolishEngine: String, CaseIterable, Identifiable {
     case apple, claude, chatgpt, grok
     var id: String { rawValue }
     var provider: Provider { Provider(rawValue: rawValue)! }
+    #if LEGACY
+    static let fallback = PolishEngine.claude
+    static var choices: [PolishEngine] { allCases.filter { $0 != .apple } }
+    #else
+    static let fallback = PolishEngine.apple
+    static var choices: [PolishEngine] { allCases }
+    #endif
     var label: String {
         switch self {
         case .apple: return "Apple (Private Cloud)"
@@ -80,11 +95,11 @@ enum Settings {
     private static var d: UserDefaults { .standard }
 
     static var cleanupEngine: CleanupEngine {
-        get { CleanupEngine(rawValue: d.string(forKey: Key.cleanupEngine) ?? "") ?? .apple }
+        get { CleanupEngine(rawValue: d.string(forKey: Key.cleanupEngine) ?? "") ?? .fallback }
         set { d.set(newValue.rawValue, forKey: Key.cleanupEngine) }
     }
     static var polishEngine: PolishEngine {
-        PolishEngine(rawValue: d.string(forKey: Key.polishEngine) ?? "") ?? .apple
+        PolishEngine(rawValue: d.string(forKey: Key.polishEngine) ?? "") ?? .fallback
     }
     static var playSounds: Bool { d.object(forKey: Key.playSounds) as? Bool ?? true }
     static var muteWhileRecording: Bool { d.object(forKey: Key.muteWhileRecording) as? Bool ?? true }

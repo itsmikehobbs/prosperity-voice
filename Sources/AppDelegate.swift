@@ -61,7 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Warm up the speech model and Apple's language model so the first dictation is quick.
         Task.detached(priority: .utility) {
             try? await LiveTranscriber.prepareModel()
+            #if !LEGACY
             _ = try? await Cleaner.appleOnDevice("<transcript>\nhello\n</transcript>", instructions: Mode.dictation.instructions(words: []))
+            #endif
         }
     }
 
@@ -126,6 +128,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let hint = NSMenuItem(title: "Hold Fn to talk · Fn+Space for hands-free", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
+        let hint2 = NSMenuItem(title: "Fn+Control: edit selected text · Fn+Option: write a prompt", action: nil, keyEquivalent: "")
+        hint2.isEnabled = false
+        menu.addItem(hint2)
         menu.addItem(item(controller.phase == .recording ? "Stop and paste" : "Start recording", #selector(toggleRecording)))
         menu.addItem(item("Retry last recording", #selector(retryLast)))
         menu.addItem(.separator())
@@ -178,35 +183,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         window?.contentView = NSHostingView(rootView: MainView(history: history, controller: controller, tab: tab))
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
-        NSApp.activate()
+        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
         window?.makeKeyAndOrderFront(nil)
     }
 }
 
-/// Handles right-click → Services → "Polish with Prosperity Voice".
+/// Handles right-click → Services → "Prosperity Voice: Fix Grammar and Wording / Make Shorter / Make Friendlier / Make More Professional".
 @MainActor
 final class ServiceProvider: NSObject {
     weak var controller: Controller?
 
     @objc func polishText(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        run(pboard, error, mode: .polish, doing: "Fixing grammar and wording", done: "Fixed", kind: "polish")
+    }
+
+    @objc func shorterText(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        run(pboard, error, mode: .shorter, doing: "Shortening", done: "Shortened", kind: "shorter")
+    }
+
+    @objc func friendlierText(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        run(pboard, error, mode: .friendlier, doing: "Rewriting", done: "Made friendlier", kind: "friendlier")
+    }
+
+    @objc func professionalText(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        run(pboard, error, mode: .professional, doing: "Rewriting", done: "Made more professional", kind: "professional")
+    }
+
+    private func run(_ pboard: NSPasteboard, _ error: AutoreleasingUnsafeMutablePointer<NSString>,
+                     mode: Mode, doing: String, done: String, kind: String) {
         guard let controller, let text = pboard.string(forType: .string),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             error.pointee = "No text was selected." as NSString
             return
         }
-        // Services are synchronous, so keep the run loop turning (panel updates) until the polish is done.
+        // Services are synchronous, so keep the run loop turning (panel updates) until the rewrite is done.
         var result: String?
-        var done = false
+        var finished = false
         Task { @MainActor in
-            result = await controller.polish(text)
-            done = true
+            result = await controller.rewrite(text, mode: mode, doing: doing, done: done, kind: kind)
+            finished = true
         }
         let deadline = Date().addingTimeInterval(85)
-        while !done && Date() < deadline {
+        while !finished && Date() < deadline {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
         }
         guard let result else {
-            error.pointee = "Polish didn't finish." as NSString
+            error.pointee = "\(doing) didn't finish." as NSString
             return
         }
         pboard.clearContents()

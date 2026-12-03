@@ -4,7 +4,21 @@ import CoreGraphics
 /// Watches the keyboard with a CGEventTap and feeds the Fn gesture state machine.
 /// Needs Accessibility permission (it can swallow the latch Space and Esc).
 final class Hotkey {
+    /// What a recording is for, chosen by the key held with Fn:
+    /// Fn alone dictates, Fn + Control edits the selected text, Fn + Option writes a prompt.
+    enum Intent: Equatable { case dictate, edit, prompt }
+
     var onAction: ((GestureAction) -> Void)?
+    /// Called on the main thread when Control or Option is added after Fn went down.
+    var onIntent: ((Intent) -> Void)?
+    /// Set when Fn goes down, and upgraded if Control or Option joins while Fn is still held.
+    var intent: Intent = .dictate
+
+    static func intent(for flags: CGEventFlags) -> Intent {
+        if flags.contains(.maskControl) { return .edit }
+        if flags.contains(.maskAlternate) { return .prompt }
+        return .dictate
+    }
     private(set) var gesture = FnGesture()
     private var tap: CFMachPort?
     private var fnIsDown = false
@@ -57,8 +71,16 @@ final class Hotkey {
         case .flagsChanged:
             let down = event.flags.contains(.maskSecondaryFn)
             if down != fnIsDown {
+                // A new press picks the kind of recording. (Fn pressed to end hands-free doesn't.)
+                if down && !gesture.isActive { intent = Self.intent(for: event.flags) }
                 fnIsDown = down
                 gestureEvent = down ? .fnDown(now) : .fnUp(now)
+            } else if down, gesture.isActive, intent == .dictate {
+                let added = Self.intent(for: event.flags)
+                if added != .dictate {
+                    intent = added
+                    DispatchQueue.main.async { [weak self] in self?.onIntent?(added) }
+                }
             }
         case .keyDown:
             // Ignore our own synthetic ⌘V and other posted events.

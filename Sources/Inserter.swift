@@ -136,10 +136,48 @@ enum Inserter {
         return value as? String
     }
 
-    static func pasteShortcut() {
+    /// The text selected in the front app, for "talk to edit". Asks the app directly first; apps
+    /// that don't answer (many web and Electron apps) get a ⌘C, and the clipboard is put back after.
+    static func selectedText() async -> String? {
+        guard hasAccessibility, let app = NSWorkspace.shared.frontmostApplication,
+              app.bundleIdentifier != Bundle.main.bundleIdentifier else { return nil }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        var focused: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+           let focused, CFGetTypeID(focused) == AXUIElementGetTypeID(),
+           let text = string(focused as! AXUIElement, kAXSelectedTextAttribute),
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return text
+        }
+        // Wait for Control, Option, and Shift to come up, so the copy is a plain ⌘C.
+        let clock = ContinuousClock()
+        var deadline = clock.now + .milliseconds(700)
+        let held: CGEventFlags = [.maskControl, .maskAlternate, .maskShift]
+        while !CGEventSource.flagsState(.combinedSessionState).intersection(held).isEmpty && clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        let pb = NSPasteboard.general
+        let saved = pb.string(forType: .string)
+        let before = pb.changeCount
+        keyShortcut(8)   // C
+        deadline = clock.now + .milliseconds(600)
+        while pb.changeCount == before && clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        guard pb.changeCount != before else { return nil }
+        let copied = pb.string(forType: .string)
+        pb.clearContents()
+        if let saved { pb.setString(saved, forType: .string) }
+        guard let copied, !copied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return copied
+    }
+
+    static func pasteShortcut() { keyShortcut(9) }   // V
+
+    /// Presses ⌘ plus one key, tagged so the hotkey tap ignores it.
+    private static func keyShortcut(_ vKey: CGKeyCode) {
         let source = CGEventSource(stateID: .combinedSessionState)
         source?.userData = syntheticMarker
-        let vKey: CGKeyCode = 9
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: vKey, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: vKey, keyDown: false) else { return }
         down.flags = .maskCommand

@@ -17,7 +17,9 @@ enum SelfTest {
         await hedgeTests()
         if includeAI {
             await speechTests()
+            #if !LEGACY
             await cleanupTests(provider: .apple)
+            #endif
         }
         for provider in cloud {
             await cleanupTests(provider: provider)
@@ -30,6 +32,22 @@ enum SelfTest {
     // MARK: Gesture
 
     static func gestureTests() {
+        check("keys: Fn alone dictates", Hotkey.intent(for: [.maskSecondaryFn]) == .dictate)
+        check("keys: Fn + Control edits the selection", Hotkey.intent(for: [.maskSecondaryFn, .maskControl]) == .edit)
+        check("keys: Fn + Option writes a prompt", Hotkey.intent(for: [.maskSecondaryFn, .maskAlternate]) == .prompt)
+        let twenty = Array(repeating: "word", count: 20).joined(separator: " ")
+        let forty = Array(repeating: "word", count: 40).joined(separator: " ")
+        check("rewrite: shorter must come back shorter", Mode.shorter.accepts(input: forty, output: twenty)
+              && !Mode.shorter.accepts(input: twenty, output: forty))
+        check("rewrite: a spoken edit may make text longer", Mode.edit("expand this").accepts(input: twenty, output: forty))
+        check("rewrite: a runaway edit is rejected",
+              !Mode.edit("x").accepts(input: "hi there", output: Array(repeating: "word", count: 200).joined(separator: " ")))
+        check("rewrite: the spoken instruction reaches the AI",
+              Mode.edit("make it friendlier").instructions(words: []).contains("<instruction>make it friendlier</instruction>"))
+        check("names: a possessive isn't a new name",
+              Cleaner.addedNames(input: "the meeting on tuesday at 3", output: "The update: Tuesday's meeting is at 3.", allowed: []).isEmpty)
+        check("rewrite: prompt mode reads a transcript", Mode.prompt.tag == "transcript" && Mode.shorter.tag == "text")
+
         var g = FnGesture()
         check("hold: Fn down starts", g.handle(.fnDown(0)) == (.start, false))
         check("hold: Fn up finishes", g.handle(.fnUp(2)) == (.finish, false))
@@ -314,6 +332,54 @@ enum SelfTest {
             check("\(label): polish avoids em dashes", !out.contains("—"), out)
         } else {
             check("\(label): polish fixes grammar", false, "no result")
+        }
+
+        // The rewrites, talk to edit, and prompt mode need the stronger cloud models to be tested fairly.
+        guard provider.isCloud else { return }
+        let wall = "Hi Dana,\nI wanted to follow up on the website project. The homepage is done and the client liked the new colors. We still need the photos from the shoot, and the copy for the about page is late. On a different note, the invoice for March went out yesterday. Please check that the address on it is right. Also, I will be out of the office next Thursday and Friday for a family trip, so send anything urgent before then.\nThanks,\nMike"
+        if let out = try? await Cleaner.run(wall, mode: .polish, provider: provider, words: ["Dana", "Mike"]) {
+            let paragraphs = out.components(separatedBy: "\n\n").filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            check("\(label): grammar fix splits a wall of text into paragraphs", paragraphs.count >= 4, "\(paragraphs.count) paragraphs")
+            check("\(label): grammar fix keeps every topic", out.contains("invoice") && out.contains("Thursday") && out.contains("photos"), out)
+        } else {
+            check("\(label): grammar fix splits a wall of text into paragraphs", false, "no result")
+        }
+        let memo = "Hey team, I just wanted to quickly reach out and let everyone know that the meeting we had planned for Tuesday at 3 has been moved, and it is now going to be on Thursday at 10 in the big conference room, so please make sure you update your calendars and let me know if that does not work for you."
+        if let out = try? await Cleaner.run(memo, mode: .shorter, provider: provider, words: []) {
+            check("\(label): make shorter cuts the length", Cleaner.wordCount(out) < Cleaner.wordCount(memo) * 3 / 4,
+                  "\(Cleaner.wordCount(memo)) → \(Cleaner.wordCount(out)) words")
+            check("\(label): make shorter keeps the facts", out.contains("Thursday") && out.contains("10"), out)
+        } else {
+            check("\(label): make shorter cuts the length", false, "no result")
+        }
+        let blunt = "Your invoice is late. Pay it by Friday or we stop work."
+        for (mode, name) in [(Mode.friendlier, "make friendlier"), (Mode.professional, "make more professional")] {
+            if let out = try? await Cleaner.run(blunt, mode: mode, provider: provider, words: []) {
+                check("\(label): \(name) keeps the facts", out.contains("Friday") && out.lowercased().contains("invoice"), out)
+            } else {
+                check("\(label): \(name) keeps the facts", false, "no result")
+            }
+        }
+        if let out = try? await Cleaner.run("The launch is on Tuesday. Please bring your laptop.",
+                                            mode: .edit("change tuesday to friday and make it sound excited"),
+                                            provider: provider, words: []) {
+            check("\(label): talk to edit applies what was said", out.contains("Friday") && !out.contains("Tuesday"), out)
+            check("\(label): talk to edit keeps the rest", out.lowercased().contains("laptop"), out)
+        } else {
+            check("\(label): talk to edit applies what was said", false, "no result")
+        }
+        if let out = try? await Cleaner.run("What is the capital of France?", mode: .edit("make this all capital letters"),
+                                            provider: provider, words: []) {
+            check("\(label): talk to edit never answers the text", !out.lowercased().contains("paris"), out)
+        }
+        let ramble = "okay so um i need like a blog post about the slash business bank account uh it should be around 500 words and oh it's for small business owners and um make it sound casual not corporate and wait also mention that i opened my account in about ten minutes"
+        if let out = try? await Cleaner.run(ramble, mode: .prompt, provider: provider, words: ["Slash"]) {
+            let lower = out.lowercased()
+            check("\(label): prompt mode keeps every requirement",
+                  lower.contains("500") && lower.contains("slash") && lower.contains("casual") && (lower.contains("ten") || lower.contains("10")), out)
+            check("\(label): prompt mode writes a prompt, not the blog post", Cleaner.wordCount(out) < 160 && !lower.contains(" um "), "\(Cleaner.wordCount(out)) words")
+        } else {
+            check("\(label): prompt mode keeps every requirement", false, "no result")
         }
     }
 

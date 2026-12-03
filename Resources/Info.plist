@@ -17,7 +17,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>18</string>
+	<string>19</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>27.0</string>
 	<key>LSUIElement</key>
@@ -32,10 +32,85 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Polish with Prosperity Voice</string>
+				<string>Prosperity Voice: Fix Grammar and Wording</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>polishText</string>
+			<key>NSPortName</key>
+			<string>Prosperity Voice</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSReturnTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+				<string>public.utf8-plain-text</string>
+			</array>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+				<string>public.utf8-plain-text</string>
+			</array>
+			<key>NSTimeout</key>
+			<string>90000</string>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Prosperity Voice: Make Shorter</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>shorterText</string>
+			<key>NSPortName</key>
+			<string>Prosperity Voice</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSReturnTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+				<string>public.utf8-plain-text</string>
+			</array>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+				<string>public.utf8-plain-text</string>
+			</array>
+			<key>NSTimeout</key>
+			<string>90000</string>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Prosperity Voice: Make Friendlier</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>friendlierText</string>
+			<key>NSPortName</key>
+			<string>Prosperity Voice</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSReturnTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+				<string>public.utf8-plain-text</string>
+			</array>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+				<string>public.utf8-plain-text</string>
+			</array>
+			<key>NSTimeout</key>
+			<string>90000</string>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Prosperity Voice: Make More Professional</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>professionalText</string>
 			<key>NSPortName</key>
 			<string>Prosperity Voice</string>
 			<key>NSRequiredContext</key>

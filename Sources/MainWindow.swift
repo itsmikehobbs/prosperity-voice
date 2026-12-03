@@ -104,7 +104,7 @@ struct HistoryRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(Self.dateFormat.string(from: entry.date))
-                if entry.kind == "polish" { tag("Polish") }
+                if let badge = entry.badge { tag(badge) }
                 if let app = entry.app { Text("· \(app)") }
                 tag(entry.engine == "raw" ? "Raw" : entry.engine.capitalized)
                 Spacer()
@@ -126,7 +126,7 @@ struct HistoryRow: View {
                 Button {
                     showOriginal.value.toggle()
                 } label: {
-                    Label(entry.kind == "polish" ? "Original text" : "What you actually said",
+                    Label(entry.wasSpoken ? "What you actually said" : "Original text",
                           systemImage: showOriginal.value ? "chevron.down" : "chevron.right")
                 }
                 .buttonStyle(.link)
@@ -150,8 +150,8 @@ struct HistoryRow: View {
 
 struct SettingsView: View {
     let controller: Controller
-    @AppStorage(Settings.Key.cleanupEngine) private var cleanup = CleanupEngine.apple.rawValue
-    @AppStorage(Settings.Key.polishEngine) private var polish = PolishEngine.apple.rawValue
+    @AppStorage(Settings.Key.cleanupEngine) private var cleanup = CleanupEngine.fallback.rawValue
+    @AppStorage(Settings.Key.polishEngine) private var polish = PolishEngine.fallback.rawValue
     @AppStorage(Settings.Key.customWords) private var customWords = Settings.defaultWords
     @AppStorage(Settings.Key.playSounds) private var playSounds = true
     @AppStorage(Settings.Key.muteWhileRecording) private var muteWhileRecording = true
@@ -160,24 +160,30 @@ struct SettingsView: View {
     @StateObject private var claudeTest = Box<String?>(nil)
     @StateObject private var helperFound = Box<Bool?>(nil)
 
+    #if LEGACY
+    static let fallbackNote = "If one fails, your words are pasted without cleanup."
+    #else
+    static let fallbackNote = "If one fails, the app falls back to Apple."
+    #endif
+
     var body: some View {
         Form {
             Section("How to use") {
-                Text("Hold **Fn** and talk. Let go to paste.\nHands-free: hold **Fn**, tap **Space**, let go of both. Tap **Fn** to finish.\n**Esc** cancels. Nothing selected? The text goes to your clipboard.\nPolish: highlight text anywhere, right-click, **Services → Polish with Prosperity Voice**.")
+                Text("Hold **Fn** and talk. Let go to paste.\nHands-free: hold **Fn**, tap **Space**, let go of both. Tap **Fn** to finish.\n**Esc** cancels. Nothing selected? The text goes to your clipboard.\nTalk to edit: highlight text, hold **Fn + Control**, say what to change, let go.\nPrompt mode: hold **Fn + Option** and describe what you want. It pastes a clear prompt for your AI.\nRewrite: highlight text, right-click, **Services**, then pick a **Prosperity Voice** choice: **Fix Grammar and Wording**, **Make Shorter**, **Make Friendlier**, or **Make More Professional**.")
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section("Cleanup") {
                 Picker("Clean up dictation with", selection: $cleanup) {
-                    ForEach(CleanupEngine.allCases) { Text($0.label).tag($0.rawValue) }
+                    ForEach(CleanupEngine.choices) { Text($0.label).tag($0.rawValue) }
                 }
-                Picker("Polish selected text with", selection: $polish) {
-                    ForEach(PolishEngine.allCases) { Text($0.label).tag($0.rawValue) }
+                Picker("Rewrite selected text with", selection: $polish) {
+                    ForEach(PolishEngine.choices) { Text($0.label).tag($0.rawValue) }
                 }
-                Text("Claude, ChatGPT, and Grok run on your own subscriptions through their command-line tools, in a locked-down empty folder. If one fails, the app falls back to Apple.")
+                Text("Claude, ChatGPT, and Grok run on your own subscriptions through their command-line tools, in a locked-down empty folder. " + Self.fallbackNote)
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("Test cleanup AI") {
-                        let provider = CleanupEngine(rawValue: cleanup)?.provider ?? .apple
+                        let provider = CleanupEngine(rawValue: cleanup)?.provider ?? CleanupEngine.fallback.provider ?? .claude
                         claudeTest.value = "Testing \(provider.name)…"
                         Task {
                             let start = Date()
@@ -207,7 +213,7 @@ struct SettingsView: View {
                 Toggle("Play start and stop sounds", isOn: $playSounds)
                 Toggle("Mute other sound while recording", isOn: $muteWhileRecording)
                 Toggle("Open at login", isOn: $launchAtLogin.value)
-                    .onChange(of: launchAtLogin.value) { _, on in
+                    .onValueChange(of: launchAtLogin.value) { on in
                         try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
                         launchAtLogin.value = SMAppService.mainApp.status == .enabled
                     }
@@ -225,9 +231,13 @@ struct SettingsView: View {
                 }
                 status("Fn key set to \"Do Nothing\"", ok: fnKeyFree,
                        fix: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension", ask: nil)
+                #if LEGACY
+                LabeledContent("Speech engine", value: "Whisper (on this Mac)")
+                #else
                 LabeledContent("Apple Intelligence (on-device backup)", value: Cleaner.appleStatus)
                 LabeledContent("Apple Private Cloud helper shortcut", value: helperFound.value.map { $0 ? "Installed" : "Missing (using on-device)" } ?? "Checking…")
                     .task { helperFound.value = await Cleaner.helperInstalled() }
+                #endif
                 LabeledContent("Claude (claude tool)", value: Cleaner.isAvailable(.claude) ? "Found" : "Not found")
                 LabeledContent("ChatGPT (codex tool)", value: Cleaner.isAvailable(.chatgpt) ? "Found" : "Not found")
                 LabeledContent("Grok (grok tool)", value: Cleaner.isAvailable(.grok) ? "Found" : "Not found")
@@ -252,6 +262,18 @@ struct SettingsView: View {
                 if let ask { Button("Ask") { ask() } }
                 Button("Open Settings") { NSWorkspace.shared.open(URL(string: fix)!) }
             }
+        }
+    }
+}
+
+extension View {
+    /// onChange that also works on macOS 13 (the two-value form needs macOS 14).
+    @ViewBuilder
+    func onValueChange<V: Equatable>(of value: V, _ action: @escaping (V) -> Void) -> some View {
+        if #available(macOS 14.0, *) {
+            onChange(of: value) { _, new in action(new) }
+        } else {
+            onChange(of: value) { new in action(new) }
         }
     }
 }

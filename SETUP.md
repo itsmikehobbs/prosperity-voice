@@ -12,7 +12,7 @@ On a phone? Skip to [iPhone](#iphone) or [Android](#android). Phones install fro
 ## What you need
 
 - **A computer:**
-  - a Mac with Apple Silicon (M1 or newer) and macOS 27 or newer, or
+  - a Mac with macOS 13.3 or newer (Apple Silicon or Intel), or
   - a Windows 10 or 11 PC.
 - **A microphone.** A laptop's built-in mic works fine.
 - **An AI assistant that can work on your computer**, to install the app for you: **Claude Code**
@@ -26,7 +26,7 @@ On a phone? Skip to [iPhone](#iphone) or [Android](#android). Phones install fro
 | Claude | Claude Code and a Claude plan | Your Claude subscription |
 | ChatGPT | Codex and a ChatGPT plan | Your ChatGPT subscription |
 | Grok | xAI's grok tool and a Grok plan | Your Grok subscription |
-| Apple (Mac only) | Nothing extra | Free |
+| Apple (Macs with Apple Silicon and macOS 27 or newer) | Nothing extra | Free |
 | Off | Nothing | Free, but your words aren't cleaned up |
 
 ## Step 1: Open Claude Code or Codex
@@ -52,8 +52,11 @@ Install this for me: https://github.com/itsmikehobbs/prosperity-voice
 That's all it needs. The page tells your AI how to install it on your kind of computer.
 
 It will ask you **which AI you want to clean up your words** (see the table above). Pick the one
-you already pay for, or Apple if you're on a Mac and want it free. You can change it later in
+you already pay for, or Apple if you're on a newer Mac and want it free. You can change it later in
 Settings.
+
+On an older Mac (an Intel Mac, or macOS older than 27), the install downloads about 215 MB the
+first time, and Apple isn't one of the choices.
 
 If your AI asks for permission to run commands, click **Allow** (or **Yes**). It downloads the
 app's code and builds the app on your own computer.
@@ -93,7 +96,10 @@ More things you can do:
 |---|---|---|
 | Talk without holding the key | Hold Fn, tap Space, let go. Tap Fn when done | Hold Right Ctrl, tap Space, let go. Tap Right Ctrl when done |
 | Cancel | Esc | Esc |
-| Clean up text you already typed | Select it, right-click > Services > Polish with Prosperity Voice | Select it, press Ctrl+Alt+P |
+| Fix grammar and wording in text you already typed | Select it, right-click > Services > Prosperity Voice: Fix Grammar and Wording | Select it, press Ctrl+Alt+P |
+| Make text shorter, friendlier, or more professional | Select it, right-click > Services, and pick the Prosperity Voice choice | Not yet |
+| Change text by talking | Select it, hold Fn and Control, say what to change, let go | Not yet |
+| Turn a rambling request into a clear AI prompt | Hold Fn and Option, say what you want, let go | Not yet |
 | Settings and history | Waveform icon at the top of the screen | Icon at the bottom right (maybe under the ^ arrow) |
 
 **Tip:** in Settings, add names and words it should spell your way under **Words to spell

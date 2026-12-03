@@ -32,7 +32,10 @@ and no "unknown developer" warning.
 | Talk | Hold **Fn**, talk, let go | Hold **Right Ctrl**, talk, let go |
 | Hands-free | Hold Fn, tap **Space**, let go. Tap Fn to finish | Hold Right Ctrl, tap **Space**, let go. Tap Right Ctrl to finish |
 | Cancel | **Esc** | **Esc** |
-| Polish selected text | Right-click → Services → Polish with Prosperity Voice | **Ctrl+Alt+P** |
+| Fix grammar and wording in selected text | Right-click → Services → Prosperity Voice: Fix Grammar and Wording | **Ctrl+Alt+P** |
+| Rewrite selected text | Right-click → Services → Prosperity Voice: Make Shorter, Make Friendlier, or Make More Professional | Not yet |
+| Talk to edit | Select text, hold **Fn + Control**, say what to change ("make this shorter and friendlier"), let go | Not yet |
+| Prompt mode | Hold **Fn + Option**, describe what you want from your AI, let go. It pastes a clear prompt | Not yet |
 | Settings, History, Retry | Waveform icon in the menu bar | Tray icon (bottom right) |
 
 - No time limit. Long dictations are cleaned in pieces while you talk.
@@ -46,7 +49,7 @@ and no "unknown developer" warning.
 | Choice | Needs | Mac | Windows |
 |---|---|---|---|
 | Claude (Sonnet 5.5) | Claude Code, logged in to your Claude plan | ✓ | ✓ |
-| Apple | Nothing (Apple Intelligence) | ✓ (free) | n/a |
+| Apple | Nothing (Apple Intelligence). Needs Apple Silicon and macOS 27+ | ✓ (free) | n/a |
 | ChatGPT (Sol 6.1) | Codex CLI, logged in to your ChatGPT plan | ✓ | ✓ |
 | Grok (4.7) | xAI's `grok` CLI, logged in | ✓ | ✓ |
 | Off | Nothing | ✓ | ✓ |
@@ -57,7 +60,7 @@ Thursday" → "Thursday"), and keeps your meaning and wording.
 ## Privacy
 
 Your voice never leaves your computer: speech-to-text runs locally (Apple's on-device engine on
-the Mac, Whisper on Windows). The transcript goes only to the cleanup AI you pick, through that
+newer Macs, Whisper on older Macs and Windows). The transcript goes only to the cleanup AI you pick, through that
 company's own tool on your account. History is saved only on your computer and can be turned off.
 
 ## iPhone

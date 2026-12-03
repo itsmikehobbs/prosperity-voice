@@ -1,3 +1,5 @@
+// Newer Macs only (Apple Silicon, macOS 27+). Older Macs use WhisperTranscriber.swift instead.
+#if !LEGACY
 import AVFoundation
 import Speech
 
@@ -277,3 +279,4 @@ final class LiveTranscriber {
         return peak < speechThresholdDb ? "" : text
     }
 }
+#endif

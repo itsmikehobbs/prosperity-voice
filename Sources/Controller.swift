@@ -29,6 +29,10 @@ final class Controller: ObservableObject {
         panel.model.onFinish = { [weak self] in self?.finish() }
         panel.model.onCancel = { [weak self] in self?.cancel() }
         hotkey.onAction = { [weak self] action in self?.handle(action) }
+        hotkey.onIntent = { [weak self] intent in
+            guard let self, self.phase == .recording else { return }
+            self.panel.model.intentLabel = Self.label(for: intent)
+        }
     }
 
     func handle(_ action: GestureAction) {
@@ -41,10 +45,21 @@ final class Controller: ObservableObject {
         }
     }
 
+    /// Shown in the recording pill, so it's clear what letting go will do.
+    static func label(for intent: Hotkey.Intent) -> String {
+        switch intent {
+        case .dictate: return ""
+        case .edit: return "edit selection"
+        case .prompt: return "prompt"
+        }
+    }
+
     /// Start/stop from the menu (toggle).
     func toggle() {
         switch phase {
-        case .idle: start(handsFree: true)
+        case .idle:
+            hotkey.intent = .dictate   // the menu always starts a plain dictation
+            start(handsFree: true)
         case .recording: finish()
         case .processing: break
         }
@@ -95,6 +110,7 @@ final class Controller: ObservableObject {
         phase = .recording
         Log.write("start app=\(targetApp ?? "-") engine=\(liveEngine.rawValue)")
         panel.showRecording(handsFree: handsFree)
+        panel.model.intentLabel = Self.label(for: hotkey.intent)
         sound("Tink")
         if Settings.muteWhileRecording {
             // After the start sound has played. Skipped if the recording already ended.
@@ -115,12 +131,19 @@ final class Controller: ObservableObject {
         let token = session
         let seconds = Date().timeIntervalSince(startedAt)
         let recorder = transcriber
+        let intent = hotkey.intent
         Task {
+            // Talk to edit: read the selection first, before anything can change it.
+            let selection = intent == .edit ? await Inserter.selectedText() : nil
             do {
                 let raw = try await recorder.stop()
                 keepRecording()
                 guard token == session else { return }
-                await deliver(raw: raw, seconds: seconds, token: token)
+                switch intent {
+                case .dictate: await deliver(raw: raw, seconds: seconds, token: token)
+                case .prompt: await deliverPrompt(raw: raw, seconds: seconds, token: token)
+                case .edit: await deliverEdit(instruction: raw, selection: selection, seconds: seconds, token: token)
+                }
             } catch {
                 keepRecording()
                 Log.write("transcription error: \(error)")
@@ -218,6 +241,84 @@ final class Controller: ObservableObject {
         panel.flash(result.note.map { "\(base) (\($0))" } ?? base, good: true, seconds: outcome == .pasted ? 1.2 : 2.5)
     }
 
+    // MARK: Prompt mode and talk to edit
+
+    /// Fn + Option: what was said becomes a clear prompt for an AI assistant, then it's pasted.
+    private func deliverPrompt(raw: String, seconds: Double?, token: UUID) async {
+        resetEarlyCleanup()   // pieces cleaned as plain dictation while talking aren't used
+        guard !raw.isEmpty else {
+            fail("Didn't catch any words. Recording kept for Retry.")
+            return
+        }
+        var entry = HistoryEntry(kind: "prompt", original: raw, text: raw, engine: "raw", app: targetApp, seconds: seconds)
+        let keep = Settings.keepHistory
+        if keep { history.add(entry) }
+
+        let engine = Settings.polishEngine
+        panel.showWorking("Writing your prompt with \(engine.provider.name)…")
+        let said = Settings.applyReplacements(raw, Settings.replacements)
+        var text = said, used = "raw"
+        var note: String?
+        let began = Date()
+        do {
+            let result = try await Cleaner.rewrite(said, mode: .prompt, engine: engine, words: Settings.customWords)
+            text = result.text
+            used = result.engine
+        } catch {
+            note = "Prompt mode failed, pasted what you said"
+            Log.write("prompt failed: \(Cleaner.logReason(error))")
+        }
+        guard token == session else { return }
+
+        let outcome = await Inserter.insert(text)
+        Log.write("prompt words=\(Cleaner.wordCount(raw))→\(Cleaner.wordCount(text)) engine=\(used) time=\(String(format: "%.1f", Date().timeIntervalSince(began)))s outcome=\(outcome)")
+        entry.text = text
+        entry.engine = used
+        entry.pasted = outcome == .pasted
+        if keep { history.update(entry.id) { $0 = entry } }
+        phase = .idle
+        lastError = nil
+        let base = outcome == .pasted ? "Pasted" : "Copied. Press ⌘V to paste."
+        panel.flash(note.map { "\(base) (\($0))" } ?? base, good: true, seconds: outcome == .pasted ? 1.2 : 2.5)
+    }
+
+    /// Fn + Control: the selected text is changed the way the user said, then pasted over the selection.
+    private func deliverEdit(instruction: String, selection: String?, seconds: Double?, token: UUID) async {
+        resetEarlyCleanup()
+        guard let selection, !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            fail("Select some text first. Then hold Fn and Control and say what to change.")
+            return
+        }
+        guard !instruction.isEmpty else {
+            fail("Didn't catch what to change. Your text wasn't changed.")
+            return
+        }
+        let engine = Settings.polishEngine
+        panel.showWorking("Editing with \(engine.provider.name)…")
+        let ask = Settings.applyReplacements(instruction, Settings.replacements)
+        let began = Date()
+        let result: CleanResult
+        do {
+            result = try await Cleaner.rewrite(selection, mode: .edit(ask), engine: engine, words: Settings.customWords)
+        } catch {
+            Log.write("edit failed: \(Cleaner.logReason(error))")
+            guard token == session else { return }
+            fail("Edit failed, so your text wasn't changed. (\(error.localizedDescription))")
+            return
+        }
+        guard token == session else { return }
+
+        let outcome = await Inserter.insert(result.text)
+        Log.write("edit words=\(Cleaner.wordCount(selection))→\(Cleaner.wordCount(result.text)) engine=\(result.engine) time=\(String(format: "%.1f", Date().timeIntervalSince(began)))s outcome=\(outcome)")
+        if Settings.keepHistory {
+            history.add(HistoryEntry(kind: "edit", original: selection, text: result.text, engine: result.engine,
+                                     app: targetApp, seconds: seconds, pasted: outcome == .pasted))
+        }
+        phase = .idle
+        lastError = nil
+        panel.flash(outcome == .pasted ? "Edited" : "Copied. Press ⌘V to paste.", good: true, seconds: outcome == .pasted ? 1.2 : 2.5)
+    }
+
     // MARK: Cleaning while recording
 
     private func receive(segment: String) {
@@ -278,19 +379,24 @@ final class Controller: ObservableObject {
 
     /// Polish selected text. Returns nil to leave the selection unchanged.
     func polish(_ text: String) async -> String? {
+        await rewrite(text, mode: .polish, doing: "Polishing", done: "Polished", kind: "polish")
+    }
+
+    /// Any right-click rewrite. Returns nil to leave the selection unchanged.
+    func rewrite(_ text: String, mode: Mode, doing: String, done: String, kind: String) async -> String? {
         let provider = Settings.polishEngine.provider
-        panel.showWorking(provider.isCloud ? "Polishing with \(provider.name)…" : "Polishing…")
+        panel.showWorking(provider.isCloud ? "\(doing) with \(provider.name)…" : "\(doing)…")
         do {
-            let result = try await Cleaner.polish(text, engine: Settings.polishEngine,
-                                                  words: Settings.customWords)
+            let result = try await Cleaner.rewrite(text, mode: mode, engine: Settings.polishEngine,
+                                                   words: Settings.customWords)
             if Settings.keepHistory {
-                history.add(HistoryEntry(kind: "polish", original: text, text: result.text, engine: result.engine,
+                history.add(HistoryEntry(kind: kind, original: text, text: result.text, engine: result.engine,
                                          app: NSWorkspace.shared.frontmostApplication?.localizedName, pasted: true))
             }
-            panel.flash("Polished")
+            panel.flash(done)
             return result.text
         } catch {
-            panel.flash("Polish failed: \(error.localizedDescription)", good: false, seconds: 3)
+            panel.flash("\(doing) failed: \(error.localizedDescription)", good: false, seconds: 3)
             return nil
         }
     }

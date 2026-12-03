@@ -3,9 +3,10 @@ import Foundation
 struct HistoryEntry: Codable, Identifiable, Equatable {
     var id = UUID()
     var date = Date()
-    /// "dictation" or "polish"
+    /// "dictation", "prompt" (what was said), or "polish", "shorter", "friendlier", "professional",
+    /// "edit" (a rewrite of selected text)
     var kind: String
-    /// What was heard (dictation) or the original selection (polish).
+    /// What was heard (dictation, prompt) or the original selection (the rewrites).
     var original: String
     /// What was pasted / returned.
     var text: String
@@ -13,6 +14,21 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
     var app: String?
     var seconds: Double?
     var pasted: Bool = false
+
+    /// Short label in the History list. Plain dictations have none.
+    var badge: String? {
+        switch kind {
+        case "polish": return "Grammar fix"
+        case "shorter": return "Shorter"
+        case "friendlier": return "Friendlier"
+        case "professional": return "Professional"
+        case "edit": return "Edit"
+        case "prompt": return "Prompt"
+        default: return nil
+        }
+    }
+    /// True when `original` is something the user said, not text they selected.
+    var wasSpoken: Bool { kind == "dictation" || kind == "prompt" }
 }
 
 /// Saved dictations and polishes, newest first, in one JSON file.
