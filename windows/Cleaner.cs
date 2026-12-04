@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Net.Http;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace ProsperityVoice;
@@ -62,6 +64,22 @@ public static class Cleaner
 
     // MARK: Entry points
 
+    static string FailureNote(Provider provider, Exception e)
+    {
+        var msg = e.Message.ToLowerInvariant();
+        if (provider == Provider.GeminiApi && (msg.Contains("add your free") || msg.Contains("api key")))
+            return "Add Gemini API key in Settings";
+        if (msg.Contains("quota") || msg.Contains("rate limit") || msg.Contains("429") || msg.Contains("resource_exhausted"))
+            return $"{ProviderInfo.Name(provider)}: quota reached";
+        if (msg.Contains("auth") || msg.Contains("login") || msg.Contains("logged in") || msg.Contains("401") || msg.Contains("sign in"))
+            return $"{ProviderInfo.Name(provider)}: sign in again";
+        if (msg.Contains("couldn't find"))
+            return $"{ProviderInfo.Name(provider)} tool not found";
+        if (msg.Contains("timed out"))
+            return $"{ProviderInfo.Name(provider)} timed out";
+        return "Cleanup skipped";
+    }
+
     /// <summary>Clean a dictation with the chosen engine. Never throws; falls back to the raw text.</summary>
     public static async Task<CleanResult> CleanDictation(string raw, CleanupEngine engine, List<string> words)
     {
@@ -75,7 +93,7 @@ public static class Cleaner
         catch (Exception e)
         {
             Log.Write($"cleanup failed ({provider}): {e.Message}");
-            return new CleanResult(raw, "raw", "Cleanup skipped");
+            return new CleanResult(raw, "raw", FailureNote(provider.Value, e));
         }
     }
 
@@ -98,8 +116,10 @@ public static class Cleaner
             var wrapped = $"<{Tag(mode)}>{piece}</{Tag(mode)}>";
             var raw = await AskHedged(provider, wrapped, instructions);
             var output = CapitalizeFirst(Tidy(raw, Tag(mode)));
-            if (!Accepts(mode, piece, output) || AddedNames(piece, output, words).Count > 0)
-                throw CleanException.Rejected();
+            if (!Accepts(mode, piece, output)) throw CleanException.Rejected();
+            var n = WordCount(piece);
+            var limit = n >= 15 ? Math.Max(2, n / 25) : 0;
+            if (AddedNames(piece, output, words).Count > limit) throw CleanException.Rejected();
             return output;
         }
 
@@ -130,6 +150,8 @@ public static class Cleaner
     {
         Provider.Claude => Claude(prompt, instructions, ct),
         Provider.ChatGPT => ChatGPT(prompt, instructions, ct),
+        Provider.Gemini => Gemini(prompt, instructions, ct),
+        Provider.GeminiApi => GeminiApi(prompt, instructions, ct),
         _ => Grok(prompt, instructions, ct),
     };
 
@@ -207,7 +229,8 @@ public static class Cleaner
     }
 
     /// <summary>Codex (`codex exec`): read-only sandbox, empty folder, no saved session, user config
-    /// and rules skipped. The whole prompt goes through standard input ("-").</summary>
+    /// and rules skipped. No `-m` flag so Codex uses its own latest default model automatically.
+    /// The whole prompt goes through standard input ("-").</summary>
     static async Task<string> ChatGPT(string prompt, string instructions, CancellationToken ct)
     {
         var outFile = Path.Combine(Paths.AiOutput, $"{Guid.NewGuid()}.txt");
@@ -218,16 +241,211 @@ public static class Cleaner
             [
                 "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
                 "--sandbox", "read-only", "-C", Paths.AiWorkdir,
-                "-m", ProviderInfo.ChatGPTModel, "-c", "model_reasoning_effort=low", "-c", "service_tier=fast",
+                "-c", "model_reasoning_effort=low", "-c", "service_tier=fast",
                 "-o", outFile, "-",
             ], stdin: full, outputFile: outFile, timeoutWords: WordCount(prompt), ct: ct);
         }
         finally { TryDelete(outFile); }
     }
 
+    const string AgySettings = "{\"permissions\":{\"deny\":[\"command(*)\",\"read_file(*)\",\"write_file(*)\",\"read_url(*)\",\"execute_url(*)\",\"download_url(*)\",\"mcp(*)\"]},\"historySize\":0}";
+    static readonly object GeminiModelGate = new();
+    static string? cachedGeminiModel;
+
+    /// <summary>Pick the newest fast low-effort Gemini model slug from `agy models` output.
+    /// Prefers the latest `gemini-&lt;ver&gt;-hydrogen`, then `gemini-&lt;ver&gt;-flash`.</summary>
+    public static string? PickGeminiModel(string modelsOutput)
+    {
+        var slugs = modelsOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "")
+            .Where(s => s.StartsWith("gemini-", StringComparison.Ordinal))
+            .ToList();
+
+        string? Best(string family)
+        {
+            var rx = new Regex($@"^gemini-(\d+(?:\.\d+)?)-{family}(-low)?$");
+            int[]? bestVer = null;
+            bool bestLow = false;
+            string? bestSlug = null;
+            foreach (var slug in slugs)
+            {
+                var m = rx.Match(slug);
+                if (!m.Success) continue;
+                var ver = m.Groups[1].Value.Split('.').Select(int.Parse).ToArray();
+                var hasLow = m.Groups[2].Success;
+                if (bestVer == null || CompareVersions(ver, bestVer) > 0 || (CompareVersions(ver, bestVer) == 0 && hasLow && !bestLow))
+                {
+                    bestVer = ver;
+                    bestLow = hasLow;
+                    bestSlug = slug;
+                }
+            }
+            return bestSlug;
+        }
+        return Best("hydrogen") ?? Best("flash");
+    }
+
+    static int CompareVersions(int[] a, int[] b)
+    {
+        for (int i = 0; i < Math.Max(a.Length, b.Length); i++)
+        {
+            var av = i < a.Length ? a[i] : 0;
+            var bv = i < b.Length ? b[i] : 0;
+            if (av != bv) return av.CompareTo(bv);
+        }
+        return 0;
+    }
+
+    public static async Task<string?> ResolveGeminiModel(CancellationToken ct = default)
+    {
+        lock (GeminiModelGate) { if (cachedGeminiModel != null) return cachedGeminiModel; }
+        try
+        {
+            var stdout = await RunTool(Provider.Gemini, ["models"], stdin: null, timeoutWords: 0, ct: ct, timeoutOverride: TimeSpan.FromSeconds(6));
+            var picked = PickGeminiModel(stdout);
+            if (picked != null) lock (GeminiModelGate) { cachedGeminiModel = picked; }
+            return picked;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { return null; /* don't cache failures; fall back to agy's default model */ }
+    }
+
+    /// <summary>Parse `agy --output-format json` stdout into (response text, conversation ID to delete).</summary>
+    public static (string Text, string? ConversationId) ParseAgyResponse(string raw)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            string? cid = root.TryGetProperty("conversation_id", out var c) ? c.GetString() : null;
+            if (root.TryGetProperty("status", out var st) && st.GetString() is { } status && status != "SUCCESS")
+            {
+                var err = root.TryGetProperty("error", out var e) ? e.GetString() : status;
+                throw new CleanException($"Gemini cleanup failed: {Tail(err ?? status, 160)}");
+            }
+            var text = (root.TryGetProperty("response", out var r) ? r.GetString() : "")?.Trim() ?? "";
+            if (text.Length == 0) throw new CleanException("Gemini cleanup failed: returned no text.");
+            return (text, cid);
+        }
+        catch (JsonException)
+        {
+            return (raw.Trim(), null);
+        }
+    }
+
+    /// <summary>Antigravity CLI (`agy`): single turn with all tools denied and slash commands off.
+    /// Dynamically picks the newest fast Gemini model from `agy models` once per run, and deletes
+    /// the saved conversation right after so dictations aren't left on disk.</summary>
+    static async Task<string> Gemini(string prompt, string instructions, CancellationToken ct)
+    {
+        var full = instructions + "\n- Never run commands, use tools, or read files.\n\n" + prompt;
+        var args = new List<string>();
+        var slug = await ResolveGeminiModel(ct);
+        if (slug != null)
+        {
+            args.AddRange(["--model", slug]);
+            if (!slug.EndsWith("-low", StringComparison.Ordinal)) args.AddRange(["--effort", "low"]);
+        }
+        else
+        {
+            args.AddRange(["--effort", "low"]);
+        }
+        args.AddRange(["--disable-slash-commands", "--settings", AgySettings, "--output-format", "json", "-p", full]);
+        var raw = await RunTool(Provider.Gemini, [.. args], stdin: null, timeoutWords: WordCount(prompt), ct: ct);
+        var parsed = ParseAgyResponse(raw);
+        if (!string.IsNullOrEmpty(parsed.ConversationId) && Regex.IsMatch(parsed.ConversationId, "^[0-9a-fA-F-]+$"))
+        {
+            var cid = parsed.ConversationId;
+            try
+            {
+                var brainDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    ".gemini", "antigravity-cli", "brain", cid);
+                if (Directory.Exists(brainDir)) Directory.Delete(brainDir, recursive: true);
+            }
+            catch { }
+            _ = Task.Run(async () =>
+            {
+                try { await RunTool(Provider.Gemini, ["conversations", "clean", "--yes", cid], stdin: null, timeoutWords: 0, timeoutOverride: TimeSpan.FromSeconds(10)); }
+                catch { }
+            });
+        }
+        return parsed.Text;
+    }
+
+    static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    /// <summary>Google's Gemini REST API with the user's own (free) Google AI Studio key, using the
+    /// rolling `gemini-flash-latest` alias (same as the Android app).</summary>
+    static async Task<string> GeminiApi(string prompt, string instructions, CancellationToken ct)
+    {
+        var key = Settings.Current.EffectiveGeminiApiKey;
+        if (string.IsNullOrWhiteSpace(key))
+            throw new CleanException("Add your free Gemini API key in Prosperity Voice Settings.");
+
+        var body = JsonSerializer.Serialize(new
+        {
+            systemInstruction = new { parts = new[] { new { text = instructions } } },
+            contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } },
+        });
+        using var req = new HttpRequestMessage(HttpMethod.Post,
+            $"https://generativelanguage.googleapis.com/v1beta/models/{ProviderInfo.GeminiApiModel}:generateContent");
+        req.Headers.Add("x-goog-api-key", key);
+        req.Content = new StringContent(body, Encoding.UTF8, "application/json");
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(45 + WordCount(prompt) / 20.0));
+        HttpResponseMessage res;
+        string text;
+        try
+        {
+            res = await Http.SendAsync(req, cts.Token);
+            text = await res.Content.ReadAsStringAsync(cts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new CleanException("Gemini API cleanup failed: timed out");
+        }
+        using (res)
+        {
+            if (!res.IsSuccessStatusCode)
+            {
+                string? msg = null;
+                try
+                {
+                    using var doc = JsonDocument.Parse(text);
+                    if (doc.RootElement.TryGetProperty("error", out var err) && err.TryGetProperty("message", out var m))
+                        msg = m.GetString();
+                }
+                catch { }
+                throw new CleanException($"Gemini API cleanup failed: {Tail(msg ?? $"HTTP {(int)res.StatusCode}", 160)}");
+            }
+        }
+        return ParseGeminiResponse(text);
+    }
+
+    /// <summary>Extract visible text from a Gemini `generateContent` JSON response, skipping thought parts.</summary>
+    public static string ParseGeminiResponse(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("candidates", out var cands) || cands.GetArrayLength() == 0
+            || !cands[0].TryGetProperty("content", out var content)
+            || !content.TryGetProperty("parts", out var parts))
+            throw new CleanException("Gemini API cleanup failed: returned no text.");
+
+        var sb = new StringBuilder();
+        foreach (var part in parts.EnumerateArray())
+        {
+            if (part.TryGetProperty("thought", out var th) && th.ValueKind == JsonValueKind.True) continue;
+            if (part.TryGetProperty("text", out var t)) sb.Append(t.GetString());
+        }
+        var result = sb.ToString().Trim();
+        if (result.Length == 0) throw new CleanException("Gemini API cleanup failed: returned no text.");
+        return result;
+    }
+
     /// <summary>xAI's own Grok tool, single turn, with tools, web search, subagents, and planning
-    /// off. It ignores --system-prompt-override on a grok.com login, so the instructions go first in
-    /// the prompt, from a file, sent verbatim.</summary>
+    /// off. No `--model` flag so Grok uses its own current default model automatically. It ignores
+    /// --system-prompt-override on a grok.com login, so the instructions go first in the prompt.</summary>
     static async Task<string> Grok(string prompt, string instructions, CancellationToken ct)
     {
         var full = instructions + "\n- Never run commands, use tools, or read files.\n\n" + prompt;
@@ -237,7 +455,7 @@ public static class Cleaner
             return await RunTool(Provider.Grok,
             [
                 "--prompt-file", promptFile, "--verbatim",
-                "--model", ProviderInfo.GrokModel, "--reasoning-effort", "low",
+                "--reasoning-effort", "low",
                 "--tools", "", "--disable-web-search", "--no-subagents", "--no-plan", "--max-turns", "1",
                 "--cwd", Paths.AiWorkdir,
             ], stdin: null, timeoutWords: WordCount(prompt), ct: ct);
@@ -252,14 +470,18 @@ public static class Cleaner
 
     static readonly Dictionary<Provider, ToolCommand?> ToolCache = [];
 
-    public static bool IsAvailable(Provider p) => FindTool(p) != null;
+    public static bool IsAvailable(Provider p) => p == Provider.GeminiApi
+        ? !string.IsNullOrWhiteSpace(Settings.Current.EffectiveGeminiApiKey)
+        : FindTool(p) != null;
 
     public static ToolCommand? FindTool(Provider provider)
     {
+        var toolName = ProviderInfo.Tool(provider);
+        if (toolName == null) return null;
         lock (ToolCache)
         {
             if (ToolCache.TryGetValue(provider, out var cached) && cached != null) return cached;
-            var found = Locate(ProviderInfo.Tool(provider));
+            var found = Locate(toolName);
             ToolCache[provider] = found;
             return found;
         }
@@ -274,6 +496,7 @@ public static class Cleaner
         [
             Path.Combine(home, ".local", "bin"),
             Path.Combine(home, ".grok", "bin"),
+            Path.Combine(local, "agy", "bin"),
             Path.Combine(appData, "npm"),
             Path.Combine(local, "Microsoft", "WinGet", "Links"),
         ];
@@ -323,11 +546,11 @@ public static class Cleaner
     static int runningTools;
 
     static async Task<string> RunTool(Provider provider, string[] args, string? stdin, int timeoutWords,
-                                      string? outputFile = null, CancellationToken ct = default)
+                                      string? outputFile = null, CancellationToken ct = default, TimeSpan? timeoutOverride = null)
     {
         var tool = FindTool(provider) ?? throw new CleanException(
             $"Couldn't find the {ProviderInfo.Tool(provider)} command-line tool for {ProviderInfo.Name(provider)}.");
-        var timeout = TimeSpan.FromSeconds(45 + timeoutWords / 20.0);
+        var timeout = timeoutOverride ?? TimeSpan.FromSeconds(45 + timeoutWords / 20.0);
 
         var psi = new ProcessStartInfo
         {
@@ -434,24 +657,38 @@ public static class Cleaner
         return t;
     }
 
-    static readonly HashSet<string> CommonCapitalized = ["I", "OK", "Okay", "Mr", "Mrs", "Ms", "Dr", "AM", "PM"];
+    static readonly HashSet<string> CommonCapitalized =
+    [
+        "I", "OK", "Okay", "Mr", "Mrs", "Ms", "Dr", "AM", "PM",
+        "AI", "API", "URL", "PDF", "TV", "ID", "CEO", "US", "UK", "USA", "UI", "UX", "HTML", "CSS", "SQL", "JSON", "CLI",
+        "Mac", "iOS", "macOS", "iPhone", "iPad", "ChatGPT", "OpenAI", "Claude", "Gemini", "Google", "Apple", "Windows",
+        "Microsoft", "GitHub", "YouTube", "LinkedIn", "TikTok", "Zoom", "Slack", "WhatsApp", "WordPress", "PayPal",
+        "Grok", "Anthropic", "Codex", "Antigravity"
+    ];
 
     /// <summary>Capitalized words in the output that were never said (like "Paris" when the speaker
     /// asked about France). A sign the model answered instead of cleaning up.</summary>
     public static List<string> AddedNames(string input, string output, List<string> allowed)
     {
         static IEnumerable<string> Words(string s) => Regex.Split(s, @"[^\p{L}]+").Where(w => w.Length > 0);
-        var known = new HashSet<string>(Words(input).Concat(allowed.SelectMany(Words)).Select(w => w.ToLowerInvariant()));
+        var inputWords = Words(input).Select(w => w.ToLowerInvariant()).ToList();
+        var known = new HashSet<string>(inputWords.Concat(allowed.SelectMany(Words).Select(w => w.ToLowerInvariant())));
+        for (var i = 0; i < inputWords.Count; i++)
+        {
+            if (i + 1 < inputWords.Count) known.Add(inputWords[i] + inputWords[i + 1]);
+            if (i + 2 < inputWords.Count) known.Add(inputWords[i] + inputWords[i + 1] + inputWords[i + 2]);
+        }
         var added = new List<string>();
         var sentenceStart = true;
         foreach (var token in output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
+            var startsQuote = "\"'\u201C\u2018".Contains(token[0]);
             var word = token.Trim().Trim(token.Where(c => !char.IsLetter(c)).Distinct().ToArray());
             var startsSentence = sentenceStart;
             sentenceStart = ".!?:".Contains(token[^1]);
-            if (word.Length <= 1 || !char.IsUpper(word[0]) || startsSentence) continue;
+            if (word.Length <= 1 || !char.IsUpper(word[0]) || startsSentence || startsQuote) continue;
             foreach (var part in Words(word))
-                if (!known.Contains(part.ToLowerInvariant()) && !CommonCapitalized.Contains(part)) added.Add(part);
+                if (part.Length > 1 && !known.Contains(part.ToLowerInvariant()) && !CommonCapitalized.Contains(part)) added.Add(part);
         }
         return added;
     }

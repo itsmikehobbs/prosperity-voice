@@ -27,30 +27,47 @@ right, sounds, mute while recording, open at login, permission status.
 
 ### Cleanup AI choices
 
-One model per service, picked from head-to-head tests on 2026-09-28 (self-corrections,
-dictated questions, garbled words, misheard names, long dictation, polish):
+One choice per service; since 2026-12-04 every service tracks its latest fast/recommended model
+dynamically instead of hardcoding point releases (so users get Sonnet 5.6, Sol 6.2, etc. just by
+updating their CLI):
 
 | Choice | Model | Speed | Runs on |
 |---|---|---|---|
 | Apple (default) | Apple Private Cloud Compute, on-device as backup | ~1–2 sec | Apple, free, private |
-| Claude | Sonnet 5.5, low effort | ~3 sec | Claude subscription (`claude` CLI) |
-| ChatGPT | Sol 6.1, low effort, fast tier | ~4 sec | ChatGPT/Codex plan (`codex` CLI) |
-| Grok | Grok 4.7, low effort | ~7 sec | Grok subscription (xAI's `grok` CLI, `grok login`) |
+| Claude | Rolling `sonnet` alias, low effort | ~1.5–2 sec | Claude subscription (`claude` CLI) |
+| ChatGPT | Codex CLI default (no `-m`), low effort, fast tier | ~4 sec | ChatGPT/Codex plan (`codex` CLI) |
+| Gemini (CLI) | Newest fast `gemini-*-hydrogen` (or `flash`) from `agy models`, low effort | ~5.5 sec | Google / Antigravity account (`agy` CLI) |
+| Gemini API | Rolling `gemini-flash-latest` alias (same as Android) | ~1–2 sec | Free Google AI Studio API key (direct HTTPS) |
+| Grok | Grok CLI default (no `--model`), low effort | ~7 sec | Grok subscription (xAI's `grok` CLI, `grok login`) |
 
-Each service has exactly one model; there is no model picker. 2026-10-09 retest: Sol 6.1 low
-replaced GPT-6 Sol (18/18 tests; medium/high no better, "none" unsupported; needs Codex 0.162+).
-Haiku 5.5 was rejected at every effort level (kept "me and him" and unresolved self-corrections),
-and the Haiku option was removed.
+2026-12-04 Gemini 4 benchmark (20 tests: dictation cleanup, polish, shorter, friendlier,
+professional, talk-to-edit, prompt mode, 60-sentence long dictation):
+- `gemini-4-hydrogen-low` via `agy`: 19/20 (100% of SelfTest; kept "$1,250" spelled out in words),
+  median 5.5 s (max 7.7 s, 8.8 s on 60 sentences). ~2 s is `agy` CLI startup/teardown overhead.
+- `gemini-4-carbon-low` via `agy`: 20/20, median 6.9 s (one 49.8 s stall, 16.5 s on 60 sentences).
+- `gemini-4-neon-low` via `agy`: 20/20, median 8.1 s (max 16.0 s, 12.8 s on 60 sentences).
+- Baseline `claude --model sonnet --effort low` (Sonnet 5.5): 20/20, median 1.5 s (7.1 s on 60 sentences).
+Hydrogen was picked as the `agy` fast tier; `Cleaner.pickGeminiModel` reads `agy models` once per
+run so future `gemini-5-hydrogen` (or `flash`) versions are picked automatically.
 
-Sonnet 5.5 replaced Sonnet 5 on 2026-09-28 (faster on long text, ~11% fewer tokens, never
-invented words on garbled audio); it's pinned by exact model ID. Needs Claude Code 2.1.284+.
+Earlier history: 2026-10-09 retest confirmed Codex low effort (18/18 tests; medium/high no better,
+"none" unsupported) and rejected Haiku 5.5 (kept "me and him" and unresolved self-corrections).
+2026-09-28 tests rejected Opus (slower, no better) and older GPT-5.6 Sol / GPT-6 Luna (made up
+words on garbled audio).
 
-Rejected in testing: Haiku (slower and reworded meaning), Opus (no better, slower),
-GPT-5.6 Sol and GPT-6 Luna (made up words on garbled audio), Grok 4.7 (slower at every level).
+The cloud tools run in an empty folder with tools disabled or denied: `--tools ""` (Claude),
+read-only sandbox with user config skipped (Codex, needs 0.162+), `--settings` denying all tools,
+`--disable-slash-commands`, and immediate `agy conversations clean --yes <id>` cleanup after each
+turn so no dictation is left on disk under `~/.gemini/antigravity-cli/` (Antigravity `agy`), or
+`--tools ""` (Grok). If the chosen AI fails, cleanup falls back to Apple; if Apple is busy, it
+falls back to the first available cloud AI.
 
-The cloud tools run in an empty folder with no tools/files (Claude), a read-only sandbox with
-user config skipped (Codex), or read-only "ask" mode with the sandbox on (Cursor). If the chosen
-AI fails, cleanup falls back to Apple; if Apple is busy, it falls back to Claude.
+2026-12-04 name-guard fix: `addedNames` previously rejected any mid-sentence capitalized word not
+in the raw transcript or custom word list (rejecting 14 real dictations in 6 days whenever Claude
+repaired a misheard brand/acronym like `"JTPT"` → `"ChatGPT"` or `"a i"` → `"AI"`). It now allows
+common tech/brand acronyms, joined adjacent input words (`"you tube"` → `"YouTube"`), capitalized
+words starting quotes, and up to `max(2, words / 25)` repaired proper nouns on longer cloud
+dictations (15+ words), while staying strict (0 allowed) on short text and Apple's on-device model.
 
 **Words to spell right** takes names and brands (comma or line separated). If it keeps
 mishearing something, add a fix line like `My Cobbs => Mike Hobbs`. Fix lines are applied

@@ -106,7 +106,7 @@ struct HistoryRow: View {
                 Text(Self.dateFormat.string(from: entry.date))
                 if let badge = entry.badge { tag(badge) }
                 if let app = entry.app { Text("· \(app)") }
-                tag(entry.engine == "raw" ? "Raw" : entry.engine.capitalized)
+                tag(entry.engine == "raw" ? "Raw" : (Provider(rawValue: entry.engine)?.name ?? entry.engine.capitalized))
                 Spacer()
                 Button(copied.value ? "Copied" : "Copy") {
                     NSPasteboard.general.clearContents()
@@ -155,6 +155,8 @@ struct SettingsView: View {
     @AppStorage(Settings.Key.customWords) private var customWords = Settings.defaultWords
     @AppStorage(Settings.Key.playSounds) private var playSounds = true
     @AppStorage(Settings.Key.muteWhileRecording) private var muteWhileRecording = true
+    @StateObject private var geminiKeyDraft = Box(UserDefaults.standard.string(forKey: Settings.Key.geminiApiKey) ?? "")
+    @StateObject private var geminiKeySaved = Box(!(UserDefaults.standard.string(forKey: Settings.Key.geminiApiKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     @StateObject private var launchAtLogin = Box(SMAppService.mainApp.status == .enabled)
     @StateObject private var refresh = Box(0)
     @StateObject private var claudeTest = Box<String?>(nil)
@@ -169,8 +171,15 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("How to use") {
-                Text("Hold **Fn** and talk. Let go to paste.\nHands-free: hold **Fn**, tap **Space**, let go of both. Tap **Fn** to finish.\n**Esc** cancels. Nothing selected? The text goes to your clipboard.\nTalk to edit: highlight text, hold **Fn + Control**, say what to change, let go.\nPrompt mode: hold **Fn + Option** and describe what you want. It pastes a clear prompt for your AI.\nRewrite: highlight text, right-click, **Services**, then pick a **Prosperity Voice** choice: **Fix Grammar and Wording**, **Make Shorter**, **Make Friendlier**, or **Make More Professional**.")
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("**Dictate:** Hold **Fn** and talk. Let go to paste.")
+                    Text("**Hands-free:** Hold **Fn**, tap **Space**, let go of both. Tap **Fn** to finish.")
+                    Text("**Cancel / clipboard:** Press **Esc** to cancel. Nothing selected? The text goes to your clipboard.")
+                    Text("**Talk to edit:** Highlight text, hold **Fn + Control**, say what to change, let go.")
+                    Text("**Prompt mode:** Hold **Fn + Option** and describe what you want. It pastes a clear prompt for your AI.")
+                    Text("**Rewrite:** Highlight text, right-click → **Services** → pick a **Prosperity Voice** choice (**Fix Grammar and Wording**, **Make Shorter**, **Make Friendlier**, or **Make More Professional**).")
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
             Section("Cleanup") {
                 Picker("Clean up dictation with", selection: $cleanup) {
@@ -179,7 +188,34 @@ struct SettingsView: View {
                 Picker("Rewrite selected text with", selection: $polish) {
                     ForEach(PolishEngine.choices) { Text($0.label).tag($0.rawValue) }
                 }
-                Text("Claude, ChatGPT, and Grok run on your own subscriptions through their command-line tools, in a locked-down empty folder. " + Self.fallbackNote)
+                if cleanup == CleanupEngine.geminiApi.rawValue || polish == PolishEngine.geminiApi.rawValue {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            SecureField("Paste your free Gemini API key", text: $geminiKeyDraft.value)
+                                .textFieldStyle(.roundedBorder)
+                                .onValueChange(of: geminiKeyDraft.value) { val in
+                                    let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    UserDefaults.standard.set(trimmed, forKey: Settings.Key.geminiApiKey)
+                                    geminiKeySaved.value = !trimmed.isEmpty
+                                }
+                            if geminiKeySaved.value {
+                                Label("Key saved", systemImage: "checkmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.green)
+                                    .fixedSize()
+                            }
+                        }
+                        Button("Get a free Gemini API key at Google AI Studio ↗") {
+                            NSWorkspace.shared.open(URL(string: "https://aistudio.google.com/apikey")!)
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        Text("Sign in with Google, click **Create API key**, paste it above, then click **Test cleanup AI** below. Free tier needs no credit card; Google may review free-tier prompts.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Text("Claude, ChatGPT, Gemini (CLI), and Grok run on your own accounts through their command-line tools, in a locked-down empty folder. Gemini API calls Google directly with your own free key. " + Self.fallbackNote)
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("Test cleanup AI") {
@@ -240,8 +276,10 @@ struct SettingsView: View {
                 #endif
                 LabeledContent("Claude (claude tool)", value: Cleaner.isAvailable(.claude) ? "Found" : "Not found")
                 LabeledContent("ChatGPT (codex tool)", value: Cleaner.isAvailable(.chatgpt) ? "Found" : "Not found")
+                LabeledContent("Gemini (agy tool)", value: Cleaner.isAvailable(.gemini) ? "Found" : "Not found")
+                LabeledContent("Gemini API key", value: Cleaner.isAvailable(.geminiApi) ? "Saved" : "Not set")
                 LabeledContent("Grok (grok tool)", value: Cleaner.isAvailable(.grok) ? "Found" : "Not found")
-                Button("Refresh") { refresh.value += 1 }
+                Button("Refresh") { Cleaner.clearToolCache(); refresh.value += 1 }
             }
             .id(refresh.value)
         }

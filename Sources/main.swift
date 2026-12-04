@@ -3,7 +3,9 @@ import AppKit
 let args = CommandLine.arguments
 if args.contains("--selftest") {
     Task {
-        let cloud = Provider.allCases.filter { $0.isCloud && args.contains("--\($0.rawValue)") }
+        let cloud = Provider.allCases.filter {
+            $0.isCloud && (args.contains("--\($0.rawValue)") || args.contains("--\($0.rawValue.lowercased())"))
+        }
         let code = await SelfTest.run(cloud: cloud, includeAI: !args.contains("--fast"))
         exit(code)
     }
@@ -14,7 +16,7 @@ if let i = args.firstIndex(of: "--clean"), args.count > i + 2 {
     Task {
         let start = Date()
         do {
-            let out = try await Cleaner.run(args[i + 2], mode: .dictation, provider: Provider(rawValue: args[i + 1]) ?? .apple, words: Settings.customWords)
+            let out = try await Cleaner.run(args[i + 2], mode: .dictation, provider: CleanupEngine.parse(args[i + 1])?.provider ?? .apple, words: Settings.customWords)
             print(out)
         } catch { print("ERROR: \(error.localizedDescription)") }
         print(String(format: "(%.1fs)", Date().timeIntervalSince(start)))
@@ -26,7 +28,7 @@ if let i = args.firstIndex(of: "--rewrite"), args.count > i + 3 {
     // Debug helper: --rewrite claude shorter|friendlier|professional|prompt|polish|"edit:what to change" "text"
     // Prints what the AI sent back before the safety checks, then the checked result.
     Task {
-        let provider = Provider(rawValue: args[i + 1]) ?? .claude
+        let provider = CleanupEngine.parse(args[i + 1])?.provider ?? .claude
         let name = args[i + 2], text = args[i + 3]
         let mode: Mode
         switch name {
@@ -66,15 +68,26 @@ if let i = args.firstIndex(of: "--export-shared"), args.count > i + 1 {
     print("exported to \(dir.path)")
     exit(0)
 }
+if args.contains("--status") {
+    // Safe status check for agents and users (never prints the Gemini API key).
+    print("cleanup=\(Settings.cleanupEngine.rawValue)")
+    print("polish=\(Settings.polishEngine.rawValue)")
+    print("claude=\(Cleaner.isAvailable(.claude))")
+    print("chatgpt=\(Cleaner.isAvailable(.chatgpt))")
+    print("gemini=\(Cleaner.isAvailable(.gemini))")
+    print("geminiApiKey=\(Cleaner.isAvailable(.geminiApi) ? "saved" : "not_set")")
+    print("grok=\(Cleaner.isAvailable(.grok))")
+    exit(0)
+}
 if let i = args.firstIndex(of: "--set-cleanup") {
-    // Used by the installer after asking the user: --set-cleanup apple|claude|chatgpt|grok|off
-    guard args.count > i + 1, let engine = CleanupEngine(rawValue: args[i + 1].lowercased()) else {
-        print("Usage: --set-cleanup apple|claude|chatgpt|grok|off")
+    // Used by the installer after asking the user: --set-cleanup apple|claude|chatgpt|gemini|geminiapi|grok|off
+    guard args.count > i + 1, let engine = CleanupEngine.parse(args[i + 1]) else {
+        print("Usage: --set-cleanup apple|claude|chatgpt|gemini|geminiapi|grok|off")
         exit(2)
     }
     #if LEGACY
     if engine == .apple {
-        print("Apple cleanup needs a newer Mac. Pick claude, chatgpt, grok, or off.")
+        print("Apple cleanup needs a newer Mac. Pick claude, chatgpt, gemini, geminiapi, grok, or off.")
         exit(2)
     }
     #endif

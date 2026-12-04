@@ -131,6 +131,11 @@ enum SelfTest {
         check("names: allows names that were said", Cleaner.addedNames(input: "call jim about the cake", output: "Then call Jim about the cake.", allowed: []).isEmpty)
         check("names: allows custom words", Cleaner.addedNames(input: "ask mike hobs", output: "Ask Mike Hobbs.", allowed: ["Mike Hobbs"]).isEmpty)
         check("names: ignores sentence starts", Cleaner.addedNames(input: "ok so then we go", output: "Okay. Then we go.", allowed: []).isEmpty)
+        check("names: allows common brands and acronyms", Cleaner.addedNames(input: "whatever they use claw jtpt gemini or a i", output: "Whatever they use (Claude, ChatGPT, Gemini, or AI).", allowed: []).isEmpty)
+        check("names: allows joined words and quote starts", Cleaner.addedNames(input: "check you tube and say install this", output: "Check YouTube and say, \"Install this.\"", allowed: []).isEmpty)
+        let agyJson = #"{"conversation_id":"abc-123","status":"SUCCESS","response":"Hello.\n"}"#
+        let parsedAgy = try? Cleaner.parseAgyResponse(agyJson)
+        check("agy: parses json response and conversation id", parsedAgy?.text == "Hello." && parsedAgy?.conversationId == "abc-123")
         check("capitalize first letter", Cleaner.capitalizeFirst("so then") == "So then" && Cleaner.capitalizeFirst("\"hi\"") == "\"Hi\"")
         let rules = Settings.parseReplacements("Mike Hobbs, My Cobbs => Mike Hobbs\ncloudflirt=>Cloudflare, red => blue, blue => green")
         check("fixes: parsed", rules.count == 4 && Settings.parseWords("a, b => c") == ["a"])
@@ -143,6 +148,20 @@ enum SelfTest {
               && Inserter.isRemoteDesktop("com.apple.ScreenSharing"))
         check("remote desktop: normal apps aren't", !Inserter.isRemoteDesktop("com.apple.TextEdit") && !Inserter.isRemoteDesktop(nil))
         check("words: parse commas and lines", Settings.parseWords("Mike Hobbs, HBA\nCloudflare,, ") == ["Mike Hobbs", "HBA", "Cloudflare"])
+        let sampleAgyModels = """
+        Fetching available models...
+        gemini-4-neon-low\tGemini 4 Neon (Low)
+        gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)
+        gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)
+        gemini-4.5-hydrogen-low\tGemini 4.5 Hydrogen (Low)
+        gemini-10-hydrogen-low\tGemini 10 Hydrogen (Low)
+        """
+        check("gemini: picks newest fast hydrogen model", Cleaner.pickGeminiModel(sampleAgyModels) == "gemini-10-hydrogen-low")
+        check("gemini: falls back to newest flash model", Cleaner.pickGeminiModel("gemini-3.8-flash-low\tFlash\ngemini-4-flash\tFlash 4") == "gemini-4-flash")
+        check("gemini: unknown list returns nil (uses default)", Cleaner.pickGeminiModel("other-model\tOther") == nil)
+        let geminiJson = Data(#"{"candidates":[{"content":{"parts":[{"thought":true,"text":"thinking..."},{"text":"Hello world."}]}}]}"#.utf8)
+        check("gemini api: skips thought parts", (try? Cleaner.parseGeminiResponse(geminiJson)) == "Hello world.")
+        check("cleanup parse: geminiapi alias", CleanupEngine.parse("geminiapi") == .geminiApi && CleanupEngine.parse("gemini-api") == .geminiApi)
     }
 
     // MARK: History

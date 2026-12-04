@@ -1,9 +1,9 @@
 # Installs or updates Prosperity Voice on this PC by building it here from the source code.
 # Safe to run again: running it again updates the app. See INSTALL.md.
-# Run from PowerShell:  powershell -ExecutionPolicy Bypass -File windows\install.ps1 [-Cleanup claude|chatgpt|grok|off]
+# Run from PowerShell:  powershell -ExecutionPolicy Bypass -File windows\install.ps1 [-Cleanup claude|chatgpt|gemini|geminiapi|grok|off]
 # -Cleanup sets which AI cleans up dictation (ask the user first). Without it, a new install picks the
-# first of Claude, ChatGPT, Grok that's installed, and an update keeps the setting.
-param([ValidateSet('claude', 'chatgpt', 'grok', 'off')][string]$Cleanup = '')
+# first of Claude, ChatGPT, Gemini, Grok that's installed, and an update keeps the setting.
+param([ValidateSet('claude', 'chatgpt', 'gemini', 'geminiapi', 'gemini-api', 'grok', 'off')][string]$Cleanup = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\Prosperity Voice'
@@ -63,14 +63,14 @@ Start-Process -FilePath $exe
 Write-Host ''
 Write-Host '==> Cleanup AI'
 if ($Cleanup) { Write-Host "Cleanup is set to: $Cleanup (change it any time in Settings)." }
-$found = 'claude', 'codex', 'grok' | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
+$found = 'claude', 'codex', 'agy', 'grok' | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
 if ($Cleanup) {
 } elseif ($found) {
-    Write-Host "Found: $($found -join ', '). On first launch Prosperity Voice uses the first of Claude, ChatGPT (codex), Grok"
-    Write-Host 'that is installed, on your own subscription. Change it any time in Settings.'
+    Write-Host "Found: $($found -join ', '). On first launch Prosperity Voice uses the first of Claude, ChatGPT (codex), Gemini (agy), Grok"
+    Write-Host 'that is installed, on your own account. Change it any time in Settings.'
 } else {
-    Write-Host 'No Claude, ChatGPT (codex), or Grok tool found, so text is pasted without cleanup.'
-    Write-Host 'Install one of them (Claude Code, OpenAI Codex, or xAI grok), log in, and pick it in Settings.'
+    Write-Host 'No Claude, ChatGPT (codex), Gemini (agy), or Grok tool found, so text is pasted without cleanup.'
+    Write-Host 'Pick Gemini API in Settings for a free Google AI Studio key, or install Claude Code, Codex, Antigravity (agy), or grok.'
 }
 
 Write-Host ''

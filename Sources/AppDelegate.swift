@@ -39,16 +39,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let d = UserDefaults.standard
         if !d.bool(forKey: Settings.Key.didFirstLaunch) {
             d.set(true, forKey: Settings.Key.didFirstLaunch)
-            // Clean up with an AI the user already has: Claude, then ChatGPT (Codex), then Grok, on
-            // their own subscription (stronger edits than Apple's model). With none of them, Apple's
-            // free model stays the default. Every choice can be changed in Settings.
-            if d.string(forKey: Settings.Key.cleanupEngine) == nil,
-               let found = [Provider.claude, .chatgpt, .grok].first(where: { Cleaner.findTool($0) != nil }) {
-                d.set(found.rawValue, forKey: Settings.Key.cleanupEngine)
-                d.set(found.rawValue, forKey: Settings.Key.polishEngine)
-                Log.write("first launch: cleanup set to \(found.name)")
+            // Clean up with an AI the user already has: Claude, ChatGPT (Codex), Gemini (agy), or
+            // Grok, on their own account (stronger edits than Apple's model). With none of them,
+            // Apple's free model stays the default. Every choice can be changed in Settings.
+            if d.string(forKey: Settings.Key.cleanupEngine) == nil {
+                if let found = [Provider.claude, .chatgpt, .gemini, .grok].first(where: { Cleaner.findTool($0) != nil }) {
+                    d.set(found.rawValue, forKey: Settings.Key.cleanupEngine)
+                    d.set(found.rawValue, forKey: Settings.Key.polishEngine)
+                    Log.write("first launch: cleanup set to \(found.name)")
+                } else {
+                    #if LEGACY
+                    d.set(CleanupEngine.geminiApi.rawValue, forKey: Settings.Key.cleanupEngine)
+                    d.set(PolishEngine.geminiApi.rawValue, forKey: Settings.Key.polishEngine)
+                    Log.write("first launch: no CLI tool on older Mac, defaulted to Gemini API")
+                    #endif
+                }
             }
             try? SMAppService.mainApp.register()
+            showWindow(tab: 1)
+        } else if Settings.cleanupEngine == .geminiApi && Settings.geminiApiKey.isEmpty {
+            // If the installer or user selected Gemini API without a key yet, open Settings right away.
             showWindow(tab: 1)
         }
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
@@ -58,9 +68,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         }
 
-        // Warm up the speech model and Apple's language model so the first dictation is quick.
+        // Warm up the speech model, Apple's language model, and `agy` model lookup so first dictation is quick.
         Task.detached(priority: .utility) {
             try? await LiveTranscriber.prepareModel()
+            if Cleaner.findTool(.gemini) != nil { _ = await Cleaner.resolveGeminiModel() }
             #if !LEGACY
             _ = try? await Cleaner.appleOnDevice("<transcript>\nhello\n</transcript>", instructions: Mode.dictation.instructions(words: []))
             #endif
@@ -136,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         let cleanupMenu = NSMenu()
-        for engine in CleanupEngine.allCases {
+        for engine in CleanupEngine.choices {
             let mi = item(engine.label, #selector(pickCleanup(_:)))
             mi.representedObject = engine.rawValue
             mi.state = Settings.cleanupEngine == engine ? .on : .off
@@ -162,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func pickCleanup(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let engine = CleanupEngine(rawValue: raw) {
             Settings.cleanupEngine = engine
+            if engine == .geminiApi && Settings.geminiApiKey.isEmpty { showWindow(tab: 1) }
         }
     }
     @objc private func openHistoryTab() { showWindow(tab: 0) }

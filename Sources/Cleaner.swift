@@ -7,7 +7,7 @@ enum CleanError: LocalizedError {
     case appleUnavailable(String)
     case toolMissing(Provider)
     case toolFailed(Provider, String)
-    case rejected
+    case rejected(String)
     var errorDescription: String? {
         switch self {
         case .appleUnavailable(let why): return "Apple Intelligence isn't available (\(why))."
@@ -193,24 +193,47 @@ enum Cleaner {
         String(error.localizedDescription.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(160))
     }
 
+    /// Short user-facing note for the floating panel when cleanup fails.
+    static func failureNote(for provider: Provider, error: Error) -> String {
+        let msg = error.localizedDescription.lowercased()
+        if provider == .geminiApi && (msg.contains("add your free") || msg.contains("api key")) {
+            return "Add Gemini API key in Settings"
+        }
+        if msg.contains("quota") || msg.contains("rate limit") || msg.contains("429") || msg.contains("resource_exhausted") {
+            return "\(provider.name): quota reached"
+        }
+        if msg.contains("auth") || msg.contains("login") || msg.contains("logged in") || msg.contains("401") || msg.contains("sign in") {
+            return "\(provider.name): sign in again"
+        }
+        if msg.contains("couldn't find") {
+            return "\(provider.name) tool not found"
+        }
+        if msg.contains("timed out") {
+            return "\(provider.name) timed out"
+        }
+        return "Cleanup skipped"
+    }
+
     /// Clean a dictation using the chosen engine, falling back gracefully. Never throws.
     static func cleanDictation(_ raw: String, engine: CleanupEngine, words: [String]) async -> CleanResult {
         guard let provider = engine.provider else { return CleanResult(text: raw, engine: "raw") }
         do {
             let text = try await run(raw, mode: .dictation, provider: provider, words: words)
             return CleanResult(text: text, engine: provider.rawValue)
-        } catch CleanError.rejected {
-            return CleanResult(text: raw, engine: "raw", note: "Cleanup skipped", why: "rejected")
+        } catch CleanError.rejected(let why) {
+            return CleanResult(text: raw, engine: "raw", note: "Cleanup skipped", why: "rejected:\(why)")
         } catch {
             // The chosen AI failed or is busy (Apple has a short burst limit). Try one backup:
-            // Apple falls back to Claude; the cloud services fall back to Apple.
-            let backup: Provider = provider == .apple ? .claude : .apple
-            if isAvailable(backup),
+            // Apple falls back to the first available cloud AI; cloud services fall back to Apple.
+            let backup: Provider? = provider == .apple
+                ? [.claude, .chatgpt, .gemini, .geminiApi, .grok].first(where: isAvailable)
+                : (isAvailable(.apple) ? .apple : nil)
+            if let backup,
                let text = try? await run(raw, mode: .dictation, provider: backup, words: words) {
                 return CleanResult(text: text, engine: backup.rawValue, note: "\(provider.name) failed, used \(backup.name)",
                                    why: logReason(error))
             }
-            return CleanResult(text: raw, engine: "raw", note: "Cleanup skipped", why: logReason(error))
+            return CleanResult(text: raw, engine: "raw", note: failureNote(for: provider, error: error), why: logReason(error))
         }
     }
 
@@ -238,8 +261,17 @@ enum Cleaner {
                 ? try await askHedged(provider, prompt: wrapped, instructions: instructions)
                 : try await ask(provider, prompt: wrapped, instructions: instructions)
             let out = capitalizeFirst(tidy(raw, tag: mode.tag))
-            guard mode.accepts(input: piece, output: out),
-                  !mode.checksNames || addedNames(input: piece, output: out, allowed: words).isEmpty else { throw CleanError.rejected }
+            guard mode.accepts(input: piece, output: out) else { throw CleanError.rejected("length") }
+            if mode.checksNames {
+                let extra = addedNames(input: piece, output: out, allowed: words)
+                // Keep the guard strict on short text and Apple's on-device model (catches answered
+                // questions like "capital of France" -> "Paris"). On longer cloud dictations, allow
+                // a few repaired proper nouns/brands so fixing a misheard name never discards the
+                // whole cleanup.
+                let n = wordCount(piece)
+                let limit = (provider.isCloud && n >= 15) ? max(2, n / 25) : 0
+                if extra.count > limit { throw CleanError.rejected("names(\(extra.count))") }
+            }
             return out
         }
 
@@ -248,7 +280,7 @@ enum Cleaner {
         // Long text: clean pieces a few at a time, keep their order. A failed piece keeps its
         // original words (dictation) or fails the whole run (polish).
         var outputs = [String?](repeating: nil, count: pieces.count)
-        var lastError: Error = CleanError.rejected
+        var lastError: Error = CleanError.rejected("all")
         let parallel = provider.isCloud ? 3 : 4
         try await withThrowingTaskGroup(of: (Int, String?, Error?).self) { group in
             var next = 0
@@ -338,6 +370,8 @@ enum Cleaner {
         case .apple: return try await apple(prompt, instructions: instructions)
         case .claude: return try await claude(prompt, instructions: instructions)
         case .chatgpt: return try await chatgpt(prompt, instructions: instructions)
+        case .gemini: return try await gemini(prompt, instructions: instructions)
+        case .geminiApi: return try await geminiApi(prompt, instructions: instructions)
         case .grok: return try await grok(prompt, instructions: instructions)
         }
     }
@@ -429,7 +463,9 @@ enum Cleaner {
     static var appleStatus: String { "Not available on this Mac" }
 
     static func isAvailable(_ provider: Provider) -> Bool {
-        provider != .apple && findTool(provider) != nil
+        if provider == .apple { return false }
+        if provider == .geminiApi { return !Settings.geminiApiKey.isEmpty }
+        return findTool(provider) != nil
     }
     #else
     static func appleOnDevice(_ prompt: String, instructions: String) async throws -> String {
@@ -457,19 +493,55 @@ enum Cleaner {
             if case .available = SystemLanguageModel.default.availability { return true }
             return false
         }
+        if provider == .geminiApi { return !Settings.geminiApiKey.isEmpty }
         return findTool(provider) != nil
     }
     #endif
 
+    private static let toolCacheLock = NSLock()
+    nonisolated(unsafe) private static var shellToolCache: [String: URL?] = [:]
+
+    static func clearToolCache() {
+        toolCacheLock.withLock { shellToolCache.removeAll() }
+    }
+
     static func findTool(_ provider: Provider) -> URL? {
         guard let name = provider.tool else { return nil }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let dirs = ["\(home)/.npm-global/bin", "\(home)/.local/bin", "\(home)/.claude/local", "\(home)/.grok/bin",
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        var dirs = ["\(home)/.npm-global/bin", "\(home)/.local/bin", "\(home)/.claude/local", "\(home)/.grok/bin",
                     "/opt/homebrew/bin", "/usr/local/bin"]
-        for dir in dirs where FileManager.default.isExecutableFile(atPath: "\(dir)/\(name)") {
+        if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
+            dirs += pathEnv.split(separator: ":").map(String.init)
+        }
+        // Check nvm node installations (newest first) so nvm-installed CLIs work in the GUI app too.
+        let nvmRoot = "\(home)/.nvm/versions/node"
+        if let versions = try? fm.contentsOfDirectory(atPath: nvmRoot) {
+            for v in versions.sorted().reversed() { dirs.append("\(nvmRoot)/\(v)/bin") }
+        }
+        for dir in dirs where !dir.isEmpty && fm.isExecutableFile(atPath: "\(dir)/\(name)") {
             return URL(fileURLWithPath: "\(dir)/\(name)")
         }
-        return nil
+        // Fallback: ask the user's login shell once (covers volta, fnm, mise, custom PATHs).
+        if let cached = toolCacheLock.withLock({ shellToolCache[name] }) { return cached }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-lc", "command -v \(name)"]
+        let pipe = Pipe()
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        var found: URL? = nil
+        if (try? p.run()) != nil {
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            let path = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if p.terminationStatus == 0 && path.hasPrefix("/") && fm.isExecutableFile(atPath: path) {
+                found = URL(fileURLWithPath: path)
+            }
+        }
+        toolCacheLock.withLock { shellToolCache[name] = found }
+        return found
     }
 
     /// Claude Code (`claude -p`) with every extra turned off: no tools, MCP, settings, or memory.
@@ -486,8 +558,8 @@ enum Cleaner {
     }
 
     /// Codex (`codex exec`): read-only sandbox, empty folder, no saved session, and the user's Codex
-    /// config and rules skipped (also makes it faster). Codex has no system-prompt flag, so the
-    /// instructions go first in the prompt.
+    /// config and rules skipped (also makes it faster). No `-m` flag so Codex uses its own latest
+    /// default model automatically. Codex has no system-prompt flag, so instructions go first.
     static func chatgpt(_ prompt: String, instructions: String) async throws -> String {
         let outFile = Paths.aiOutput.appendingPathComponent("\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: outFile) }
@@ -495,14 +567,162 @@ enum Cleaner {
         return try await runTool(.chatgpt, args: [
             "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
             "--sandbox", "read-only", "-C", Paths.aiWorkdir.path,
-            "-m", Provider.chatgptModel, "-c", "model_reasoning_effort=low", "-c", "service_tier=fast",
+            "-c", "model_reasoning_effort=low", "-c", "service_tier=fast",
             "-o", outFile.path, full,
         ], stdin: nil, outputFile: outFile, timeoutWords: wordCount(prompt))
     }
 
+    /// Antigravity CLI (`agy`): single turn with all tools denied and slash commands off.
+    /// Dynamically picks the newest fast Gemini model from `agy models` once per run (e.g.
+    /// `gemini-4-hydrogen-low`), falling back to `agy`'s default at low effort.
+    static let agySettings = #"{"permissions":{"deny":["command(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]},"historySize":0}"#
+
+    private static let geminiModelLock = NSLock()
+    nonisolated(unsafe) private static var cachedGeminiModel: String? = nil
+
+    /// Pick the newest fast low-effort Gemini model slug from `agy models` output.
+    /// Prefers the latest `gemini-<ver>-hydrogen` (fast tier), then `gemini-<ver>-flash`.
+    static func pickGeminiModel(_ modelsOutput: String) -> String? {
+        let slugs = modelsOutput.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            let first = line.trimmingCharacters(in: .whitespaces).split(whereSeparator: \.isWhitespace).first.map(String.init)
+            guard let first, first.hasPrefix("gemini-") else { return nil }
+            return first
+        }
+        func best(family: String) -> String? {
+            let pattern = #"^gemini-(\d+(?:\.\d+)?)-"# + family + #"(-low)?$"#
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+            var winner: (ver: [Int], hasLow: Bool, slug: String)?
+            for slug in slugs {
+                let ns = slug as NSString
+                guard let m = regex.firstMatch(in: slug, range: NSRange(location: 0, length: ns.length)) else { continue }
+                let ver = ns.substring(with: m.range(at: 1)).split(separator: ".").compactMap { Int($0) }
+                let hasLow = m.range(at: 2).location != NSNotFound
+                if let cur = winner {
+                    let cmp = compareVersions(ver, cur.ver)
+                    if cmp > 0 || (cmp == 0 && hasLow && !cur.hasLow) { winner = (ver, hasLow, slug) }
+                } else {
+                    winner = (ver, hasLow, slug)
+                }
+            }
+            return winner?.slug
+        }
+        return best(family: "hydrogen") ?? best(family: "flash")
+    }
+
+    private static func compareVersions(_ a: [Int], _ b: [Int]) -> Int {
+        for i in 0..<max(a.count, b.count) {
+            let av = i < a.count ? a[i] : 0
+            let bv = i < b.count ? b[i] : 0
+            if av != bv { return av > bv ? 1 : -1 }
+        }
+        return 0
+    }
+
+    static func resolveGeminiModel() async -> String? {
+        if let cached = geminiModelLock.withLock({ cachedGeminiModel }) { return cached }
+        guard let exe = findTool(.gemini) else { return nil }
+        let res = await runCommand(exe, ["models"], timeout: 6)
+        guard res.status == 0, let picked = pickGeminiModel(res.stdout) else { return nil }
+        geminiModelLock.withLock { cachedGeminiModel = picked }
+        return picked
+    }
+
+    /// Parse `agy --output-format json` stdout into (response text, conversation ID to delete).
+    static func parseAgyResponse(_ raw: String) throws -> (text: String, conversationId: String?) {
+        guard let data = raw.data(using: .utf8),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return (raw.trimmingCharacters(in: .whitespacesAndNewlines), nil)
+        }
+        let cid = root["conversation_id"] as? String
+        if let status = root["status"] as? String, status != "SUCCESS" {
+            let err = (root["error"] as? String) ?? status
+            throw CleanError.toolFailed(.gemini, String(err.prefix(160)))
+        }
+        let text = ((root["response"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw CleanError.toolFailed(.gemini, "returned no text") }
+        return (text, cid)
+    }
+
+    static func gemini(_ prompt: String, instructions: String) async throws -> String {
+        let full = instructions + "\n- Never run commands, use tools, or read files.\n\n" + prompt
+        var args: [String] = []
+        if let slug = await resolveGeminiModel() {
+            args += ["--model", slug]
+            if !slug.hasSuffix("-low") { args += ["--effort", "low"] }
+        } else {
+            args += ["--effort", "low"]
+        }
+        args += ["--disable-slash-commands", "--settings", agySettings, "--output-format", "json", "-p", full]
+        let raw = try await runTool(.gemini, args: args, stdin: nil, timeoutWords: wordCount(prompt))
+        let parsed = try parseAgyResponse(raw)
+        // `agy` saves every print-mode turn under ~/.gemini/antigravity-cli/; delete both its DB
+        // entry and its brain/<cid> transcript folder so dictations aren't left on disk.
+        if let cid = parsed.conversationId, !cid.isEmpty,
+           cid.allSatisfy({ $0.isHexDigit || $0 == "-" }) {
+            let brainDir = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".gemini/antigravity-cli/brain/\(cid)")
+            try? FileManager.default.removeItem(at: brainDir)
+            if let exe = findTool(.gemini) {
+                let p = Process()
+                p.executableURL = exe
+                p.arguments = ["conversations", "clean", "--yes", cid]
+                p.currentDirectoryURL = Paths.aiWorkdir
+                p.standardInput = FileHandle.nullDevice
+                p.standardOutput = FileHandle.nullDevice
+                p.standardError = FileHandle.nullDevice
+                try? p.run()
+            }
+        }
+        return parsed.text
+    }
+
+    /// Google's Gemini REST API with the user's own (free) Google AI Studio key, using the rolling
+    /// `gemini-flash-latest` alias (same as the Android app).
+    static func geminiApi(_ prompt: String, instructions: String) async throws -> String {
+        let key = Settings.geminiApiKey
+        guard !key.isEmpty else {
+            throw CleanError.toolFailed(.geminiApi, "Add your free Gemini API key in Prosperity Voice Settings.")
+        }
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(Provider.geminiApiModel):generateContent")!
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 45.0 + Double(wordCount(prompt)) / 20.0
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        let payload: [String: Any] = [
+            "systemInstruction": ["parts": [["text": instructions]]],
+            "contents": [["role": "user", "parts": [["text": prompt]]]],
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(code) else {
+            let msg = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])
+                .flatMap { ($0["error"] as? [String: Any])?["message"] as? String } ?? "HTTP \(code)"
+            throw CleanError.toolFailed(.geminiApi, String(msg.prefix(160)))
+        }
+        return try parseGeminiResponse(data)
+    }
+
+    /// Extract visible text from a Gemini `generateContent` JSON response, skipping thought parts.
+    static func parseGeminiResponse(_ data: Data) throws -> String {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let candidates = root["candidates"] as? [[String: Any]],
+              let content = candidates.first?["content"] as? [String: Any],
+              let parts = content["parts"] as? [[String: Any]] else {
+            throw CleanError.toolFailed(.geminiApi, "returned no text")
+        }
+        let text = parts.compactMap { part -> String? in
+            if part["thought"] as? Bool == true { return nil }
+            return part["text"] as? String
+        }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw CleanError.toolFailed(.geminiApi, "returned no text") }
+        return text
+    }
+
     /// xAI's own Grok tool (`grok`), single turn, with tools, web search, subagents, and planning
-    /// off. It ignores --system-prompt-override on a grok.com login, so the instructions go first
-    /// in the prompt (from a file, sent verbatim).
+    /// off. No `--model` flag so Grok uses its own current default model automatically. It ignores
+    /// --system-prompt-override on a grok.com login, so the instructions go first in the prompt.
     static func grok(_ prompt: String, instructions: String) async throws -> String {
         let promptFile = Paths.aiOutput.appendingPathComponent("grok-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: promptFile) }
@@ -510,7 +730,7 @@ enum Cleaner {
         try Data(full.utf8).write(to: promptFile)
         return try await runTool(.grok, args: [
             "--prompt-file", promptFile.path, "--verbatim",
-            "--model", Provider.grokModel, "--reasoning-effort", "low",
+            "--reasoning-effort", "low",
             "--tools", "", "--disable-web-search", "--no-subagents", "--no-plan", "--max-turns", "1",
             "--cwd", Paths.aiWorkdir.path,
         ], stdin: nil, timeoutWords: wordCount(prompt))
@@ -592,13 +812,20 @@ enum Cleaner {
         func words(_ s: String) -> [String] {
             s.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty }
         }
-        let known = Set((words(input) + allowed.flatMap(words)).map { $0.lowercased() })
+        let inputWords = words(input).map { $0.lowercased() }
+        var known = Set(inputWords + allowed.flatMap(words).map { $0.lowercased() })
+        // Allow joined consecutive words from the input ("you" + "tube" -> "YouTube", "a" + "i" -> "AI").
+        for i in 0..<inputWords.count {
+            if i + 1 < inputWords.count { known.insert(inputWords[i] + inputWords[i + 1]) }
+            if i + 2 < inputWords.count { known.insert(inputWords[i] + inputWords[i + 1] + inputWords[i + 2]) }
+        }
         var sentenceStart = true
         var added: [String] = []
         for token in output.split(whereSeparator: { $0.isWhitespace }) {
+            let startsQuote = token.first.map { "\"'\u{201C}\u{2018}".contains($0) } ?? false
             let word = String(token).trimmingCharacters(in: CharacterSet.letters.inverted)
             defer { sentenceStart = token.last.map { ".!?:".contains($0) } ?? false }
-            guard let first = word.first, first.isUppercase, word.count > 1, !sentenceStart else { continue }
+            guard let first = word.first, first.isUppercase, word.count > 1, !sentenceStart, !startsQuote else { continue }
             // One-letter parts are the "s" of a possessive ("Tuesday's"), never a name.
             for part in words(word) where part.count > 1 && !known.contains(part.lowercased()) && !commonCapitalized.contains(part) {
                 added.append(part)
@@ -607,8 +834,14 @@ enum Cleaner {
         return added
     }
 
-    /// Words the cleanup may legitimately capitalize or introduce mid-sentence.
-    static let commonCapitalized: Set<String> = ["I", "OK", "Okay", "Mr", "Mrs", "Ms", "Dr", "AM", "PM"]
+    /// Words and common tech/brand terms cleanup may legitimately capitalize or repair mid-sentence.
+    static let commonCapitalized: Set<String> = [
+        "I", "OK", "Okay", "Mr", "Mrs", "Ms", "Dr", "AM", "PM",
+        "AI", "API", "URL", "PDF", "TV", "ID", "CEO", "US", "UK", "USA", "UI", "UX", "HTML", "CSS", "SQL", "JSON", "CLI",
+        "Mac", "iOS", "macOS", "iPhone", "iPad", "ChatGPT", "OpenAI", "Claude", "Gemini", "Google", "Apple", "Windows",
+        "Microsoft", "GitHub", "YouTube", "LinkedIn", "TikTok", "Zoom", "Slack", "WhatsApp", "WordPress", "PayPal",
+        "Grok", "Anthropic", "Codex", "Antigravity"
+    ]
 
     static func wordCount(_ s: String) -> Int {
         s.split(whereSeparator: { $0.isWhitespace }).count

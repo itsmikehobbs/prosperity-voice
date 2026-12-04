@@ -1,9 +1,9 @@
 #!/bin/bash
 # Installs or updates Prosperity Voice on this Mac by building it here from the source code.
 # Safe to run again: running it again updates the app. See INSTALL.md.
-#   scripts/install.sh [--cleanup apple|claude|chatgpt|grok|off]
+#   scripts/install.sh [--cleanup apple|claude|chatgpt|gemini|geminiapi|grok|off]
 # --cleanup sets which AI cleans up dictation (ask the user first). Without it, a new install picks
-# the first of Claude, ChatGPT, Grok that's installed (else Apple), and an update keeps the setting.
+# the first of Claude, ChatGPT, Gemini, Grok that's installed (else Apple), and an update keeps the setting.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,7 +12,7 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 cleanup=""
 if [ "${1:-}" = "--cleanup" ]; then
   cleanup=$(echo "${2:-}" | tr '[:upper:]' '[:lower:]')
-  case "$cleanup" in apple|claude|chatgpt|grok|off) ;; *) fail "--cleanup must be apple, claude, chatgpt, grok, or off." ;; esac
+  case "$cleanup" in apple|claude|chatgpt|gemini|geminiapi|gemini-api|grok|off) ;; *) fail "--cleanup must be apple, claude, chatgpt, gemini, geminiapi, grok, or off." ;; esac
 fi
 
 echo "==> Checking this Mac"
@@ -27,7 +27,7 @@ older=0
 if [ "$(uname -m)" != "arm64" ] || [ "$major" -lt 27 ]; then
   older=1
   echo "This Mac gets the older-Mac build (Whisper speech engine). The first install downloads about 215 MB."
-  [ "$cleanup" = "apple" ] && fail "Apple cleanup needs Apple Silicon and macOS 27 or newer. Use --cleanup claude, chatgpt, grok, or off."
+  [ "$cleanup" = "apple" ] && fail "Apple cleanup needs Apple Silicon and macOS 27 or newer. Use --cleanup claude, chatgpt, gemini, geminiapi, grok, or off."
 fi
 if ! xcode-select -p >/dev/null 2>&1 || ! xcrun --find swiftc >/dev/null 2>&1; then
   fail "Apple's Command Line Tools are missing. Run: xcode-select --install   (click Install, wait for it to finish, then run this script again)."
@@ -49,7 +49,7 @@ echo
 echo "==> Cleanup AI"
 [ -n "$cleanup" ] && echo "Cleanup is set to: $cleanup (change it any time in Settings)."
 found=""
-for tool in claude codex grok; do
+for tool in claude codex agy grok; do
   for c in "$(command -v $tool 2>/dev/null || true)" "$HOME/.local/bin/$tool" "$HOME/.claude/local/$tool" \
            "$HOME/.npm-global/bin/$tool" "$HOME/.grok/bin/$tool" "/opt/homebrew/bin/$tool" "/usr/local/bin/$tool"; do
     [ -n "$c" ] && [ -x "$c" ] && { found="$found $tool"; break; }
@@ -58,12 +58,13 @@ done
 if [ -n "$cleanup" ]; then
   :
 elif [ -n "$found" ]; then
-  echo "Found:$found. On first launch Prosperity Voice uses the first of Claude, ChatGPT (codex), Grok"
-  echo "that is installed, on your own subscription. Change it any time in Settings."
+  echo "Found:$found. On first launch Prosperity Voice uses the first of Claude, ChatGPT (codex), Gemini (agy), Grok"
+  echo "that is installed, on your own account. Change it any time in Settings."
 elif [ "$older" = 1 ]; then
-  echo "No Claude, ChatGPT (codex), or Grok tool found. Your words are pasted without cleanup."
+  echo "No Claude, ChatGPT (codex), Gemini (agy), or Grok tool found. Your words are pasted without cleanup"
+  echo "(or pick Gemini API in Settings and paste a free Google AI Studio key)."
 else
-  echo "No Claude, ChatGPT (codex), or Grok tool found. Cleanup uses Apple's free AI on this Mac."
+  echo "No Claude, ChatGPT (codex), Gemini (agy), or Grok tool found. Cleanup uses Apple's free AI on this Mac."
   echo "To use one of those instead, install its tool, log in, and pick it in Prosperity Voice > Settings."
 fi
 

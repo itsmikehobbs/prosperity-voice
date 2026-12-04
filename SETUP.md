@@ -16,20 +16,22 @@ On a phone? Skip to [iPhone](#iphone) or [Android](#android). Phones install fro
   - a Windows 10 or 11 PC.
 - **A microphone.** A laptop's built-in mic works fine.
 - **An AI assistant that can work on your computer**, to install the app for you: **Claude Code**
-  (the **Code** part of the Claude desktop app) or **Codex** (part of the ChatGPT desktop app). A
-  regular chat (or ChatGPT's Work) can't install apps, so it would ask you to type commands
-  yourself.
+  (the **Code** part of the Claude desktop app), **Codex** (part of the ChatGPT desktop app), or
+  **Gemini** (**Antigravity** or **Gemini CLI**). A regular chat (or ChatGPT's Work) can't install
+  apps, so it would ask you to type commands yourself.
 - **An AI to clean up your words.** You pick one during setup:
 
 | Choice | What you need | Cost |
 |---|---|---|
 | Claude | Claude Code and a Claude plan | Your Claude subscription |
 | ChatGPT | Codex and a ChatGPT plan | Your ChatGPT subscription |
+| Gemini (CLI) | Google Antigravity CLI (`agy`) and a Google account | Your Google / Antigravity account |
+| Gemini API | Free API key from Google AI Studio (pasted in Settings) | Free tier (no credit card; Google may review free-tier prompts) |
 | Grok | xAI's grok tool and a Grok plan | Your Grok subscription |
 | Apple (Macs with Apple Silicon and macOS 27 or newer) | Nothing extra | Free |
 | Off | Nothing | Free, but your words aren't cleaned up |
 
-## Step 1: Open Claude Code or Codex
+## Step 1: Open Claude Code, Codex, or Gemini (Antigravity)
 
 You never need to open Terminal or type commands. Your AI does that part.
 
@@ -38,6 +40,8 @@ You never need to open Terminal or type commands. Your AI does that part.
 - **If you use ChatGPT:** open the ChatGPT desktop app and pick **Codex** from the menu at the top
   left (not Chat or Work). Don't have the app? Download it from https://chatgpt.com/download and
   sign in.
+- **If you use Gemini:** open **Antigravity** (https://antigravity.google) or **Gemini CLI**, and
+  sign in with your Google account.
 
 If it asks you to pick a folder, pick your **Documents** folder.
 
@@ -62,7 +66,7 @@ If your AI asks for permission to run commands, click **Allow** (or **Yes**). It
 app's code and builds the app on your own computer.
 
 If your AI asks you to open Terminal and paste a command, you're in a regular chat. Go back to
-Step 1 and use **Code** (or **Codex** in ChatGPT) instead.
+Step 1 and use **Code** (Claude), **Codex** (ChatGPT), or **Antigravity** (Gemini) instead.
 
 ## Step 3: The clicks only you can do
 
@@ -106,6 +110,17 @@ More things you can do:
 right** (your name, your company, your products). If it keeps mishearing a word, add a line like
 `Clawed => Claude`.
 
+### Setting up Gemini API (free key, ~2 sec, works on Mac and Windows)
+
+Want fast cleanup without a paid AI subscription (great for Windows or older Macs)?
+
+1. Open Prosperity Voice **Settings** and pick **Gemini API (free Google key, ~2 sec)** in the cleanup dropdown.
+2. Click **Get a free Gemini API key at Google AI Studio** (opens [aistudio.google.com/apikey](https://aistudio.google.com/apikey)).
+3. Sign in with your Google account, click **Create API key**, and copy the key.
+4. Paste the key into the box above (you'll see **✓ Key saved**) and click **Test cleanup AI**.
+
+*(Note: Google's free API tier doesn't require a credit card, though Google may use free-tier prompts to improve its products. If you already use the Antigravity CLI `agy`, pick **Gemini (Antigravity CLI)** instead — no key needed.)*
+
 ## Updating
 
 Paste this into your AI assistant:
@@ -123,7 +138,7 @@ Your settings and history are kept.
 | Holding the key does nothing (Mac) | Click the waveform icon > Settings. Under **Permissions and status**, click the button next to **Accessibility** and turn on Prosperity Voice. If it's already on, remove it with the minus button, add it back, then quit and reopen the app. |
 | Holding the key does nothing (Windows) | Make sure the app is running (icon at the bottom right). Start it from the Start menu if not. |
 | It says "Copied" instead of pasting | No text box was selected. Click where you want the words and press Cmd+V (Mac) or Ctrl+V (Windows). |
-| The words aren't cleaned up | The cleanup AI may be signed out. Open Claude Code or Codex and sign in again, or pick another AI in Settings and click **Test cleanup AI**. |
+| The words aren't cleaned up | The cleanup AI may be signed out (or missing a Gemini API key). Open Claude Code, Codex, or Antigravity and sign in again, or open Prosperity Voice Settings and click **Test cleanup AI**. |
 | Anything else | Paste this into your AI assistant: `Prosperity Voice isn't working right: <describe the problem>. Help me fix it: https://github.com/itsmikehobbs/prosperity-voice` |
 
 ## Removing it

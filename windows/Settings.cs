@@ -3,63 +3,88 @@ using System.Text.RegularExpressions;
 
 namespace ProsperityVoice;
 
-/// <summary>The AI services that can clean up text. Same picks as the Mac app (tested 2026-09-28
-/// and 2026-10-09): one model per service. Apple isn't available on Windows.</summary>
-public enum Provider { Claude, ChatGPT, Grok }
+/// <summary>The AI services that can clean up text. Same choices as the Mac app (Apple isn't
+/// available on Windows); each CLI uses its latest recommended model dynamically.
+/// Keep existing numeric values stable so older numeric settings files still load.</summary>
+public enum Provider { Claude = 0, ChatGPT = 1, Grok = 2, Gemini = 3, GeminiApi = 4 }
 
 public static class ProviderInfo
 {
-    public const string ClaudeModel = "claude-sonnet-5-5";
-    public const string ChatGPTModel = "gpt-6.1-sol";
-    /// <summary>Grok 4.7 at low effort through xAI's own `grok` tool (grok.com login), not Cursor.</summary>
-    public const string GrokModel = "grok-4.7";
+    /// <summary>Rolling "sonnet" alias so users automatically get the latest Sonnet.</summary>
+    public const string ClaudeModel = "sonnet";
+    /// <summary>Google's rolling Flash alias (same as Android), used with the user's free AI Studio key.</summary>
+    public const string GeminiApiModel = "gemini-flash-latest";
 
     public static string Name(Provider p) => p switch
     {
         Provider.Claude => "Claude",
         Provider.ChatGPT => "ChatGPT",
+        Provider.Gemini => "Gemini",
+        Provider.GeminiApi => "Gemini API",
         _ => "Grok",
     };
 
-    /// <summary>Command-line tool that runs the model on the user's own subscription.</summary>
-    public static string Tool(Provider p) => p switch
+    /// <summary>Command-line tool that runs the model on the user's own account (null for direct API).</summary>
+    public static string? Tool(Provider p) => p switch
     {
         Provider.Claude => "claude",
         Provider.ChatGPT => "codex",
+        Provider.Gemini => "agy",
+        Provider.GeminiApi => null,
         _ => "grok",
     };
 }
 
-/// <summary>Which AI cleans up a dictation. "Off" pastes the raw transcript.</summary>
-public enum CleanupEngine { Claude, ChatGPT, Grok, Off }
+/// <summary>Which AI cleans up a dictation. "Off" pastes the raw transcript.
+/// Keep existing numeric values stable so older numeric settings files still load.</summary>
+public enum CleanupEngine { Claude = 0, ChatGPT = 1, Grok = 2, Off = 3, Gemini = 4, GeminiApi = 5 }
 
 public static class EngineInfo
 {
+    public static readonly CleanupEngine[] CleanupOrder =
+        [CleanupEngine.Claude, CleanupEngine.ChatGPT, CleanupEngine.Gemini, CleanupEngine.GeminiApi, CleanupEngine.Grok, CleanupEngine.Off];
+    public static readonly Provider[] PolishOrder =
+        [Provider.Claude, Provider.ChatGPT, Provider.Gemini, Provider.GeminiApi, Provider.Grok];
+
     public static Provider? ProviderOf(CleanupEngine e) => e switch
     {
         CleanupEngine.Claude => Provider.Claude,
         CleanupEngine.ChatGPT => Provider.ChatGPT,
+        CleanupEngine.Gemini => Provider.Gemini,
+        CleanupEngine.GeminiApi => Provider.GeminiApi,
         CleanupEngine.Grok => Provider.Grok,
         _ => null,
     };
 
     public static string Label(CleanupEngine e) => e switch
     {
-        CleanupEngine.Claude => "Claude Sonnet 5.5 (~3 sec)",
-        CleanupEngine.ChatGPT => "ChatGPT Sol 6.1 (~4 sec)",
-        CleanupEngine.Grok => "Grok 4.7 (~7 sec)",
+        CleanupEngine.Claude => "Claude (Sonnet, ~2 sec)",
+        CleanupEngine.ChatGPT => "ChatGPT (Codex, ~4 sec)",
+        CleanupEngine.Gemini => "Gemini (Antigravity CLI, ~5 sec)",
+        CleanupEngine.GeminiApi => "Gemini API (free Google key, ~2 sec)",
+        CleanupEngine.Grok => "Grok (~7 sec)",
         _ => "Off (paste the raw transcript)",
     };
 
     public static string Label(Provider p) => p switch
     {
-        Provider.Claude => "Claude Sonnet 5.5",
-        Provider.ChatGPT => "ChatGPT Sol 6.1",
-        _ => "Grok 4.7",
+        Provider.Claude => "Claude (Sonnet)",
+        Provider.ChatGPT => "ChatGPT (Codex)",
+        Provider.Gemini => "Gemini (Antigravity CLI)",
+        Provider.GeminiApi => "Gemini API (free Google key)",
+        _ => "Grok",
     };
+
+    public static bool TryParseCleanup(string s, out CleanupEngine engine)
+    {
+        var norm = s.Trim().Replace("-", "").Replace("_", "");
+        if (int.TryParse(norm, out _)) { engine = default; return false; }
+        return Enum.TryParse(norm, true, out engine) && Enum.IsDefined(engine);
+    }
 }
 
-/// <summary>Settings saved as JSON in %APPDATA%\Prosperity Voice\settings.json.</summary>
+/// <summary>Settings saved as JSON in %APPDATA%\Prosperity Voice\settings.json.
+/// The Gemini API key is stored separately in gemini-key.txt so settings.json stays secret-free.</summary>
 public sealed class Settings
 {
     public const string DefaultWords = "";
@@ -72,6 +97,41 @@ public sealed class Settings
     public bool DidFirstLaunch { get; set; }
     /// <summary>True once the user picked a cleanup AI (installer or Settings), so first launch keeps it.</summary>
     public bool CleanupChosen { get; set; }
+
+    /// <summary>Gemini API key, stored in its own file (never in settings.json).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string GeminiApiKey
+    {
+        get
+        {
+            try { return File.Exists(Paths.GeminiKey) ? File.ReadAllText(Paths.GeminiKey).Trim() : ""; }
+            catch { return ""; }
+        }
+        set
+        {
+            lock (Gate)
+            {
+                var trimmed = (value ?? "").Trim();
+                try
+                {
+                    if (trimmed.Length == 0) { if (File.Exists(Paths.GeminiKey)) File.Delete(Paths.GeminiKey); }
+                    else File.WriteAllText(Paths.GeminiKey, trimmed);
+                }
+                catch { }
+            }
+        }
+    }
+
+    /// <summary>Saved Gemini API key, falling back to GEMINI_API_KEY from the environment.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string EffectiveGeminiApiKey
+    {
+        get
+        {
+            var saved = GeminiApiKey;
+            return saved.Length > 0 ? saved : (Environment.GetEnvironmentVariable("GEMINI_API_KEY") ?? "").Trim();
+        }
+    }
 
     static readonly object Gate = new();
     /// <summary>Engines saved by name ("Claude"), readable by people and agents; old numeric files still load.</summary>
@@ -153,6 +213,7 @@ public static class Paths
     public static readonly string AiOutput = Ensure(Path.Combine(Support, "ai-output"));
 
     public static string Settings => Path.Combine(Support, "settings.json");
+    public static string GeminiKey => Path.Combine(Support, "gemini-key.txt");
     public static string History => Path.Combine(Support, "history.json");
     public static string Log => Path.Combine(Support, "log.txt");
     public static string CurrentRecording => Path.Combine(Recordings, "current.wav");

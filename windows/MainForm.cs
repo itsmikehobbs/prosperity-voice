@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Win32;
 
 namespace ProsperityVoice;
@@ -16,13 +17,17 @@ public sealed class MainForm : Form
     readonly TextBox detail = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
 
     // Settings tab
-    readonly ComboBox cleanup = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
-    readonly ComboBox polish = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
+    readonly ComboBox cleanup = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    readonly ComboBox polish = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    readonly FlowLayoutPanel geminiApiPanel = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = new Padding(0, 6, 0, 4) };
+    readonly TextBox geminiKey = new() { PlaceholderText = "Paste your free Gemini API key", UseSystemPasswordChar = true, Width = 360 };
+    readonly Label geminiKeySaved = new() { Text = "✓ Key saved", AutoSize = true, ForeColor = Color.ForestGreen, Margin = new Padding(8, 4, 0, 0), Visible = false };
     readonly TextBox words = new() { Multiline = true, ScrollBars = ScrollBars.Vertical, Width = 520, Height = 80 };
     readonly CheckBox sounds = new() { Text = "Play start and stop sounds", AutoSize = true };
     readonly CheckBox atLogin = new() { Text = "Open at login", AutoSize = true };
     readonly Label status = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
     readonly Label testResult = new() { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Color.DimGray };
+    bool syncingSettings;
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
@@ -48,10 +53,27 @@ public sealed class MainForm : Form
     public void ShowTab(int index)
     {
         tabs.SelectedIndex = index;
-        if (index == 1) RefreshStatus();
+        if (index == 1) { SyncSettingsUI(); RefreshStatus(); }
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Show();
         Activate();
+    }
+
+    void SyncSettingsUI()
+    {
+        syncingSettings = true;
+        try
+        {
+            var s = Settings.Current;
+            var ci = Array.IndexOf(EngineInfo.CleanupOrder, s.CleanupEngine);
+            cleanup.SelectedIndex = ci >= 0 ? ci : 0;
+            var pi = Array.IndexOf(EngineInfo.PolishOrder, s.PolishEngine);
+            polish.SelectedIndex = pi >= 0 ? pi : 0;
+            geminiKey.Text = s.GeminiApiKey;
+            geminiKeySaved.Visible = !string.IsNullOrWhiteSpace(s.GeminiApiKey);
+            geminiApiPanel.Visible = s.CleanupEngine == CleanupEngine.GeminiApi || s.PolishEngine == Provider.GeminiApi;
+        }
+        finally { syncingSettings = false; }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -109,7 +131,9 @@ public sealed class MainForm : Form
         {
             if (q.Length > 0 && !e.Text.Contains(q, StringComparison.OrdinalIgnoreCase)
                 && !e.Original.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
-            var ai = e.Engine == "raw" ? "Raw" : char.ToUpperInvariant(e.Engine[0]) + e.Engine[1..];
+            var ai = e.Engine == "raw" ? "Raw"
+                : Enum.TryParse<Provider>(e.Engine, true, out var ep) ? ProviderInfo.Name(ep)
+                : char.ToUpperInvariant(e.Engine[0]) + e.Engine[1..];
             if (e.Kind == "polish") ai = "Polish · " + ai;
             var item = new ListViewItem([e.Date.ToLocalTime().ToString("MMM d, h:mm tt"), e.App ?? "", ai, e.Text.Replace("\n", " ")]) { Tag = e };
             list.Items.Add(item);
@@ -136,16 +160,31 @@ public sealed class MainForm : Form
         Label Note(string t) => new() { Text = t, AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Color.DimGray };
 
         col.Controls.Add(Header("How to use"));
-        col.Controls.Add(Note("Hold Right Ctrl and talk. Let go to paste.\r\nHands-free: hold Right Ctrl, tap Space, let go of both. Tap Right Ctrl to finish.\r\nEsc cancels. Nothing selected? The text goes to your clipboard.\r\nPolish: select text anywhere and press Ctrl+Alt+P."));
+        col.Controls.Add(Note(
+            "Dictate: Hold Right Ctrl and talk. Let go to paste.\r\n\r\n" +
+            "Hands-free: Hold Right Ctrl, tap Space, let go of both. Tap Right Ctrl to finish.\r\n\r\n" +
+            "Cancel / clipboard: Press Esc to cancel. Nothing selected? The text goes to your clipboard.\r\n\r\n" +
+            "Polish: Select text anywhere and press Ctrl+Alt+P."));
 
         col.Controls.Add(Header("Cleanup"));
         col.Controls.Add(new Label { Text = "Clean up dictation with", AutoSize = true });
-        foreach (var e in Enum.GetValues<CleanupEngine>()) cleanup.Items.Add(EngineInfo.Label(e));
+        foreach (var e in EngineInfo.CleanupOrder) cleanup.Items.Add(EngineInfo.Label(e));
         col.Controls.Add(cleanup);
         col.Controls.Add(new Label { Text = "Polish selected text with", AutoSize = true, Margin = new Padding(0, 8, 0, 0) });
-        foreach (var p in Enum.GetValues<Provider>()) polish.Items.Add(EngineInfo.Label(p));
+        foreach (var p in EngineInfo.PolishOrder) polish.Items.Add(EngineInfo.Label(p));
         col.Controls.Add(polish);
-        col.Controls.Add(Note("Claude, ChatGPT, and Grok run on your own subscriptions through their command-line tools, in a locked-down empty folder."));
+
+        var keyRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        keyRow.Controls.Add(geminiKey);
+        keyRow.Controls.Add(geminiKeySaved);
+        geminiApiPanel.Controls.Add(keyRow);
+        var getKeyLink = new LinkLabel { Text = "Get a free Gemini API key at Google AI Studio ↗", AutoSize = true, Margin = new Padding(0, 4, 0, 2) };
+        getKeyLink.LinkClicked += (_, _) => { try { Process.Start(new ProcessStartInfo("https://aistudio.google.com/apikey") { UseShellExecute = true }); } catch { } };
+        geminiApiPanel.Controls.Add(getKeyLink);
+        geminiApiPanel.Controls.Add(Note("Sign in with Google, click Create API key, paste it above, then click Test cleanup AI below. Free tier needs no credit card; Google may review free-tier prompts."));
+        col.Controls.Add(geminiApiPanel);
+
+        col.Controls.Add(Note("Claude, ChatGPT, Gemini (CLI), and Grok run on your own accounts through their command-line tools, in a locked-down empty folder. Gemini API calls Google directly with your own free key."));
         var test = new Button { Text = "Test cleanup AI", AutoSize = true };
         col.Controls.Add(test);
         col.Controls.Add(testResult);
@@ -167,14 +206,31 @@ public sealed class MainForm : Form
         page.Controls.Add(col);
 
         var s = Settings.Current;
-        cleanup.SelectedIndex = (int)s.CleanupEngine;
-        polish.SelectedIndex = (int)s.PolishEngine;
         words.Text = s.CustomWords.Replace("\n", "\r\n");
         sounds.Checked = s.PlaySounds;
         atLogin.Checked = StartsAtLogin;
+        SyncSettingsUI();
 
-        cleanup.SelectedIndexChanged += (_, _) => { Settings.Current.CleanupEngine = (CleanupEngine)cleanup.SelectedIndex; Settings.Current.Save(); };
-        polish.SelectedIndexChanged += (_, _) => { Settings.Current.PolishEngine = (Provider)polish.SelectedIndex; Settings.Current.Save(); };
+        cleanup.SelectedIndexChanged += (_, _) =>
+        {
+            if (syncingSettings || cleanup.SelectedIndex < 0) return;
+            Settings.Current.CleanupEngine = EngineInfo.CleanupOrder[cleanup.SelectedIndex];
+            Settings.Current.Save();
+            geminiApiPanel.Visible = Settings.Current.CleanupEngine == CleanupEngine.GeminiApi || Settings.Current.PolishEngine == Provider.GeminiApi;
+        };
+        polish.SelectedIndexChanged += (_, _) =>
+        {
+            if (syncingSettings || polish.SelectedIndex < 0) return;
+            Settings.Current.PolishEngine = EngineInfo.PolishOrder[polish.SelectedIndex];
+            Settings.Current.Save();
+            geminiApiPanel.Visible = Settings.Current.CleanupEngine == CleanupEngine.GeminiApi || Settings.Current.PolishEngine == Provider.GeminiApi;
+        };
+        geminiKey.TextChanged += (_, _) =>
+        {
+            if (syncingSettings) return;
+            Settings.Current.GeminiApiKey = geminiKey.Text;
+            geminiKeySaved.Visible = !string.IsNullOrWhiteSpace(geminiKey.Text);
+        };
         words.Leave += (_, _) => { Settings.Current.CustomWords = words.Text.Replace("\r\n", "\n"); Settings.Current.Save(); };
         sounds.CheckedChanged += (_, _) => { Settings.Current.PlaySounds = sounds.Checked; Settings.Current.Save(); };
         atLogin.CheckedChanged += (_, _) => { StartsAtLogin = atLogin.Checked; atLogin.Checked = StartsAtLogin; };
@@ -204,6 +260,8 @@ public sealed class MainForm : Form
             $"Talk key (keyboard hook): {(controller.Hotkey.IsRunning ? "running" : "not running")}\r\n" +
             $"Claude tool (claude): {Found(Provider.Claude)}\r\n" +
             $"ChatGPT tool (codex): {Found(Provider.ChatGPT)}\r\n" +
+            $"Gemini tool (agy): {Found(Provider.Gemini)}\r\n" +
+            $"Gemini API key: {(Cleaner.IsAvailable(Provider.GeminiApi) ? "saved" : "not set")}\r\n" +
             $"Grok tool (grok): {Found(Provider.Grok)}";
     }
 

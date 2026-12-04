@@ -1,42 +1,40 @@
 import Foundation
 
-/// The AI services that can clean up text. Picks come from head-to-head tests on 2026-09-28
-/// (tricky self-corrections, questions, garbled words, misheard names): one model per service.
+/// The AI services that can clean up text. One choice per service; each CLI uses its latest
+/// recommended model dynamically (no hardcoded point releases to update).
 enum Provider: String, CaseIterable {
-    case apple, claude, chatgpt, grok
+    case apple, claude, chatgpt, gemini, geminiApi, grok
 
     var name: String {
         switch self {
         case .apple: return "Apple"
         case .claude: return "Claude"
         case .chatgpt: return "ChatGPT"
+        case .gemini: return "Gemini"
+        case .geminiApi: return "Gemini API"
         case .grok: return "Grok"
         }
     }
     var isCloud: Bool { self != .apple }
-    /// Command-line tool that runs the model on the user's own subscription.
+    /// Command-line tool that runs the model on the user's own account (nil for Apple and direct API).
     var tool: String? {
         switch self {
-        case .apple: return nil
+        case .apple, .geminiApi: return nil
         case .claude: return "claude"
         case .chatgpt: return "codex"
+        case .gemini: return "agy"
         case .grok: return "grok"
         }
     }
-    /// Claude: Sonnet 5.5 at low effort, pinned by exact ID. Beat Sonnet 5, Opus, Haiku 4.5, and
-    /// Haiku 5.5 (Haiku 5.5 kept "me and him" and "tomorrow, no wait, Thursday" at every effort level).
-    static let claudeModel = "claude-sonnet-5-5"
-    /// ChatGPT: Sol 6.1 at low effort, fast tier. 18/18 on the 2026-10-09 tests; medium and high were
-    /// no better, only slower, and "none" isn't supported. Needs Codex 0.162+.
-    static let chatgptModel = "gpt-6.1-sol"
-    /// Grok: 4.7 at low effort through xAI's own `grok` tool (the user's grok.com login), not Cursor.
-    /// 18/18 on the 2026-10-09 tests with the steadiest speed (median 6.6 s, slowest 10.9 s).
-    static let grokModel = "grok-4.7"
+    /// Claude: rolling "sonnet" alias at low effort so users automatically get the latest Sonnet.
+    static let claudeModel = "sonnet"
+    /// Gemini API: Google's rolling Flash alias (same as Android), used with the user's free AI Studio key.
+    static let geminiApiModel = "gemini-flash-latest"
 }
 
 /// Which AI cleans up a dictation before it's pasted.
 enum CleanupEngine: String, CaseIterable, Identifiable {
-    case apple, claude, chatgpt, grok, off
+    case apple, claude, chatgpt, gemini, geminiApi, grok, off
     var id: String { rawValue }
     var provider: Provider? { Provider(rawValue: rawValue) }
     #if LEGACY
@@ -50,17 +48,26 @@ enum CleanupEngine: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .apple: return "Apple (Private Cloud, ~1 sec)"
-        case .claude: return "Claude Sonnet 5.5 (~3 sec)"
-        case .chatgpt: return "ChatGPT Sol 6.1 (~4 sec)"
-        case .grok: return "Grok 4.7 (~7 sec)"
+        case .claude: return "Claude (Sonnet, ~2 sec)"
+        case .chatgpt: return "ChatGPT (Codex, ~4 sec)"
+        case .gemini: return "Gemini (Antigravity CLI, ~5 sec)"
+        case .geminiApi: return "Gemini API (free Google key, ~2 sec)"
+        case .grok: return "Grok (~7 sec)"
         case .off: return "Off (paste the raw transcript)"
+        }
+    }
+
+    static func parse(_ s: String) -> CleanupEngine? {
+        switch s.lowercased() {
+        case "geminiapi", "gemini-api", "gemini_api": return .geminiApi
+        default: return CleanupEngine(rawValue: s.lowercased())
         }
     }
 }
 
-/// Which AI handles right-click "Polish with Prosperity Voice".
+/// Which AI handles right-click rewrites, talk to edit, and prompt mode.
 enum PolishEngine: String, CaseIterable, Identifiable {
-    case apple, claude, chatgpt, grok
+    case apple, claude, chatgpt, gemini, geminiApi, grok
     var id: String { rawValue }
     var provider: Provider { Provider(rawValue: rawValue)! }
     #if LEGACY
@@ -73,9 +80,11 @@ enum PolishEngine: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .apple: return "Apple (Private Cloud)"
-        case .claude: return "Claude Sonnet 5.5"
-        case .chatgpt: return "ChatGPT Sol 6.1"
-        case .grok: return "Grok 4.7"
+        case .claude: return "Claude (Sonnet)"
+        case .chatgpt: return "ChatGPT (Codex)"
+        case .gemini: return "Gemini (Antigravity CLI)"
+        case .geminiApi: return "Gemini API (free Google key)"
+        case .grok: return "Grok"
         }
     }
 }
@@ -85,6 +94,7 @@ enum Settings {
     enum Key {
         static let cleanupEngine = "cleanupEngine"
         static let polishEngine = "polishEngine"
+        static let geminiApiKey = "geminiApiKey"
         static let customWords = "customWords"
         static let playSounds = "playSounds"
         static let muteWhileRecording = "muteWhileRecording"
@@ -100,6 +110,11 @@ enum Settings {
     }
     static var polishEngine: PolishEngine {
         PolishEngine(rawValue: d.string(forKey: Key.polishEngine) ?? "") ?? .fallback
+    }
+    static var geminiApiKey: String {
+        let saved = (d.string(forKey: Key.geminiApiKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !saved.isEmpty { return saved }
+        return (ProcessInfo.processInfo.environment["GEMINI_API_KEY"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
     static var playSounds: Bool { d.object(forKey: Key.playSounds) as? Bool ?? true }
     static var muteWhileRecording: Bool { d.object(forKey: Key.muteWhileRecording) as? Bool ?? true }

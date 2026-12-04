@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace ProsperityVoice;
 
-/// <summary>Headless checks: ProsperityVoice.exe --selftest [--fast] [--claude] [--chatgpt] [--grok]
+/// <summary>Headless checks: ProsperityVoice.exe --selftest [--fast] [--claude] [--chatgpt] [--gemini] [--geminiapi] [--grok]
 /// Results print to the console and to selftest.txt next to the log.</summary>
 static class SelfTest
 {
@@ -114,6 +114,8 @@ static class SelfTest
         Check("names: allows names that were said", Cleaner.AddedNames("call jim about the cake", "Then call Jim about the cake.", []).Count == 0);
         Check("names: allows custom words", Cleaner.AddedNames("ask mike hobs", "Ask Mike Hobbs.", ["Mike Hobbs"]).Count == 0);
         Check("names: ignores sentence starts", Cleaner.AddedNames("ok so then we go", "Okay. Then we go.", []).Count == 0);
+        Check("names: allows common brands and acronyms", Cleaner.AddedNames("whatever they use claw jtpt gemini or a i", "Whatever they use (Claude, ChatGPT, Gemini, or AI).", []).Count == 0);
+        Check("names: allows joined words and quote starts", Cleaner.AddedNames("check you tube and say install this", "Check YouTube and say, \"Install this.\"", []).Count == 0);
         Check("capitalize first letter", Cleaner.CapitalizeFirst("so then") == "So then" && Cleaner.CapitalizeFirst("\"hi\"") == "\"Hi\"");
 
         var rules = Settings.ParseReplacements("Mike Hobbs, My Cobbs => Mike Hobbs\ncloudflirt=>Cloudflare, red => blue, blue => green");
@@ -126,6 +128,15 @@ static class SelfTest
         Check("instructions: shared dictation rules loaded", Cleaner.Instructions(Mode.Dictation, []).Contains("<transcript>"));
         Check("instructions: shared polish rules loaded", Cleaner.Instructions(Mode.Polish, []).Contains("<text>"));
         Check("instructions: word list added", Cleaner.Instructions(Mode.Dictation, ["Mike Hobbs"]).Contains("Mike Hobbs"));
+        var sampleAgyModels = "Fetching available models...\ngemini-4-neon-low\tNeon\ngemini-4-hydrogen-high\tH\ngemini-4-hydrogen-low\tH\ngemini-4.5-hydrogen-low\tH\ngemini-10-hydrogen-low\tH";
+        Check("gemini: picks newest fast hydrogen model", Cleaner.PickGeminiModel(sampleAgyModels) == "gemini-10-hydrogen-low");
+        Check("gemini: falls back to newest flash model", Cleaner.PickGeminiModel("gemini-3.8-flash-low\tFlash\ngemini-4-flash\tFlash 4") == "gemini-4-flash");
+        Check("gemini: unknown list returns nil", Cleaner.PickGeminiModel("other-model\tOther") == null);
+        Check("gemini api: skips thought parts", Cleaner.ParseGeminiResponse("{\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"hmm\"},{\"text\":\"Hello world.\"}]}}]}") == "Hello world.");
+        var parsedAgy = Cleaner.ParseAgyResponse("{\"conversation_id\":\"abc-123\",\"status\":\"SUCCESS\",\"response\":\"Hello.\\n\"}");
+        Check("agy: parses json response and conversation id", parsedAgy.Text == "Hello." && parsedAgy.ConversationId == "abc-123");
+        Check("cleanup parse: geminiapi alias", EngineInfo.TryParseCleanup("gemini-api", out var parsed) && parsed == CleanupEngine.GeminiApi);
+        Check("cleanup parse: rejects bare numbers", !EngineInfo.TryParseCleanup("9", out _));
     }
 
     // MARK: History
@@ -248,7 +259,11 @@ static class SelfTest
     static async Task CleanupTests(Provider provider)
     {
         var label = provider.ToString().ToLowerInvariant();
-        if (!Cleaner.IsAvailable(provider)) { Check($"{label}: tool installed", false, "not found"); return; }
+        if (!Cleaner.IsAvailable(provider))
+        {
+            Check(provider == Provider.GeminiApi ? $"{label}: API key saved" : $"{label}: tool installed", false, "not found");
+            return;
+        }
 
         async Task<string?> Clean(string s, List<string>? words = null)
         {

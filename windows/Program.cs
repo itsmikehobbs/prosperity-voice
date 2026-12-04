@@ -17,14 +17,28 @@ static class Program
             return SelfTest.Run(cloud, includeSpeech: !args.Contains("--fast")).GetAwaiter().GetResult();
         }
 
+        if (args.Contains("--status"))
+        {
+            // Safe status check for agents and users (never prints the Gemini API key).
+            AttachConsole(-1);
+            Console.WriteLine($"cleanup={Settings.Current.CleanupEngine.ToString().ToLowerInvariant()}");
+            Console.WriteLine($"polish={Settings.Current.PolishEngine.ToString().ToLowerInvariant()}");
+            Console.WriteLine($"claude={Cleaner.IsAvailable(Provider.Claude)}");
+            Console.WriteLine($"chatgpt={Cleaner.IsAvailable(Provider.ChatGPT)}");
+            Console.WriteLine($"gemini={Cleaner.IsAvailable(Provider.Gemini)}");
+            Console.WriteLine($"geminiApiKey={(Cleaner.IsAvailable(Provider.GeminiApi) ? "saved" : "not_set")}");
+            Console.WriteLine($"grok={Cleaner.IsAvailable(Provider.Grok)}");
+            return 0;
+        }
+
         var set = Array.IndexOf(args, "--set-cleanup");
         if (set >= 0)
         {
-            // Used by the installer after asking the user: --set-cleanup claude|chatgpt|grok|off
+            // Used by the installer after asking the user: --set-cleanup claude|chatgpt|gemini|geminiapi|grok|off
             AttachConsole(-1);
-            if (set + 1 >= args.Length || !Enum.TryParse<CleanupEngine>(args[set + 1], true, out var engine))
+            if (set + 1 >= args.Length || !EngineInfo.TryParseCleanup(args[set + 1], out var engine))
             {
-                Console.WriteLine("Usage: --set-cleanup claude|chatgpt|grok|off");
+                Console.WriteLine("Usage: --set-cleanup claude|chatgpt|gemini|geminiapi|grok|off");
                 return 2;
             }
             Settings.Current.CleanupEngine = engine;
@@ -69,10 +83,16 @@ sealed class TrayApp : ApplicationContext
         menu.Items.Add("Retry last recording", null, (_, _) => controller.RetryLast());
         menu.Items.Add(new ToolStripSeparator());
         var cleanupMenu = new ToolStripMenuItem("Cleanup");
-        foreach (var engine in Enum.GetValues<CleanupEngine>())
+        foreach (var engine in EngineInfo.CleanupOrder)
         {
             var item = new ToolStripMenuItem(EngineInfo.Label(engine)) { Tag = engine };
-            item.Click += (_, _) => { Settings.Current.CleanupEngine = engine; Settings.Current.Save(); };
+            item.Click += (_, _) =>
+            {
+                Settings.Current.CleanupEngine = engine;
+                Settings.Current.Save();
+                if (engine == CleanupEngine.GeminiApi && string.IsNullOrWhiteSpace(Settings.Current.EffectiveGeminiApiKey))
+                    window.ShowTab(1);
+            };
             cleanupMenu.DropDownItems.Add(item);
         }
         cleanupMenu.DropDownOpening += (_, _) =>
@@ -104,16 +124,18 @@ sealed class TrayApp : ApplicationContext
         {
             Settings.Current.DidFirstLaunch = true;
             // Unless the user already chose (installer): clean up with an AI they already have,
-            // Claude, then ChatGPT (Codex), then Grok. With none, Claude stays selected and text is
-            // pasted uncleaned until one is installed.
+            // Claude, ChatGPT (Codex), Gemini (agy), or Grok. With none, default to Gemini API so
+            // Settings immediately shows the free Google key setup button.
             if (!Settings.Current.CleanupChosen)
             {
-                var found = new[] { Provider.Claude, Provider.ChatGPT, Provider.Grok }.FirstOrDefault(Cleaner.IsAvailable, Provider.Claude);
+                var found = new[] { Provider.Claude, Provider.ChatGPT, Provider.Gemini, Provider.Grok }.FirstOrDefault(Cleaner.IsAvailable, Provider.GeminiApi);
                 Settings.Current.CleanupEngine = found switch
                 {
+                    Provider.Claude => CleanupEngine.Claude,
                     Provider.ChatGPT => CleanupEngine.ChatGPT,
+                    Provider.Gemini => CleanupEngine.Gemini,
                     Provider.Grok => CleanupEngine.Grok,
-                    _ => CleanupEngine.Claude,
+                    _ => CleanupEngine.GeminiApi,
                 };
                 Settings.Current.PolishEngine = found;
                 Log.Write($"first launch: cleanup set to {found}");
@@ -122,13 +144,19 @@ sealed class TrayApp : ApplicationContext
             ProsperityVoice.MainForm.StartsAtLogin = true;
             window.ShowTab(1);
         }
+        else if (Settings.Current.CleanupEngine == CleanupEngine.GeminiApi && string.IsNullOrWhiteSpace(Settings.Current.EffectiveGeminiApiKey))
+        {
+            window.ShowTab(1);
+        }
 
-        // Download the speech model in the background if it's missing.
+        // Download the speech model and pre-warm `agy` model lookup in the background.
         _ = Task.Run(async () =>
         {
             try { await Whisperer.EnsureModel(); }
             catch (Exception e) { Log.Write($"model download failed: {e.Message}"); }
         });
+        if (Cleaner.FindTool(Provider.Gemini) != null)
+            _ = Task.Run(() => Cleaner.ResolveGeminiModel());
     }
 
     void Quit()

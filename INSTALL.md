@@ -1,6 +1,6 @@
 # Installing Prosperity Voice
 
-Written for AI coding agents (Claude Code, OpenAI Codex, and others), and readable by people. Follow the steps
+Written for AI coding agents (Claude Code, OpenAI Codex, Google Antigravity, Gemini CLI, and others), and readable by people. Follow the steps
 for the user's computer in order. The app is built on the user's own computer from this source
 code, so there is no download to trust and no "unknown developer" warning.
 
@@ -9,9 +9,10 @@ Rules for agents:
   commands.** The user should only have to click (permission prompts, installers, settings).
 - **If you can't run shell commands** (for example a chat app that can only see or click on the
   screen), don't hand the user commands to paste. Stop and tell them, in plain words: "I can't
-  install this from here. Open the Claude desktop app and switch to **Code** (or open the ChatGPT
-  desktop app and pick **Codex**), then paste the same message: Install this for me:
-  https://github.com/itsmikehobbs/prosperity-voice". Those can run the install for them.
+  install this from here. Open **Claude Code** (Code tab in the Claude desktop app), **Codex**
+  (in the ChatGPT desktop app), or **Antigravity** (antigravity.google), then paste the same
+  message: Install this for me: https://github.com/itsmikehobbs/prosperity-voice". Those can run
+  the install for them.
 - Run each command and read its output before going to the next step. Stop on an error, explain it
   in plain words, and fix it or tell the user what they must do.
 - Some steps need the user to click something (permission prompts, installers). Tell them exactly
@@ -26,26 +27,39 @@ and self-corrections) uses one AI the user picks, on their own account:
 
 | Choice | Needs | Check it's logged in |
 |---|---|---|
-| Claude (Sonnet 5.5) | Claude Code (`claude`), Claude subscription | `claude -p "say ok"` prints a short answer |
-| ChatGPT (Sol 6.1) | OpenAI Codex CLI (`codex`, 0.162+), ChatGPT plan | `codex login status` says logged in |
-| Grok (4.7) | xAI's `grok` CLI, logged in with `grok login` | Settings > Test cleanup AI |
+| Claude (latest Sonnet) | Claude Code (`claude`), Claude subscription | `claude -p "say ok"` prints a short answer |
+| ChatGPT (latest Codex) | OpenAI Codex CLI (`codex`, 0.162+), ChatGPT plan | `codex login status` says logged in |
+| Gemini (Antigravity CLI) | Google Antigravity CLI (`agy`), Google login | `agy models` lists available models |
+| Gemini API (free Google key) | Free API key from https://aistudio.google.com/apikey, pasted in Settings | Settings > Test cleanup AI |
+| Grok (latest) | xAI's `grok` CLI, logged in with `grok login` | Settings > Test cleanup AI |
 | Apple (newer Macs only: Apple Silicon, macOS 27+) | Nothing: free, Apple Intelligence | Settings > Test cleanup AI |
 | Off | Nothing: pastes the raw transcript | |
 
 **Agents: before installing, ask the user which one they want.** Say which of these tools are
-already installed (check with `claude --version`, `codex --version`, `grok --version`), and
-recommend one they already have and pay for. If they don't want to use a subscription, recommend
-Apple on a Mac (free); on Windows, Off is the only no-subscription choice. Pass their answer to the
-install script (`--cleanup <choice>` on Mac, `-Cleanup <choice>` on Windows; choices: `claude`,
-`chatgpt`, `grok`, `apple` (Mac only), `off`). If they pick a tool that isn't installed, offer to
-install it and help them log in, or pick another. Don't install an AI tool they didn't ask for.
-On an older Mac (Intel, or macOS before 27) Apple isn't a choice: offer `claude`, `chatgpt`, `grok`,
-or `off`.
+already installed (check with `claude --version`, `codex --version`, `agy --version`, `grok --version`), and
+recommend one they already have and use.
+- **If you are running in `@google/gemini-cli` (`gemini`) and `agy` isn't installed:** Prosperity
+  Voice's CLI Gemini option uses `agy` (Antigravity CLI), not `gemini`. Recommend **Gemini API**
+  (free key from Google AI Studio, ~2 sec — fastest!) or **Apple** (on a newer Mac), or offer to
+  install `agy` if they want CLI login instead.
+- **If they don't want a paid subscription:** recommend **Apple** on a newer Mac (free) or
+  **Gemini API** on Windows / older Macs (free Google AI Studio key, pasted in Settings).
+- Pass their answer to the install script (`--cleanup <choice>` on Mac, `-Cleanup <choice>` on
+  Windows; choices: `claude`, `chatgpt`, `gemini`, `geminiapi`, `grok`, `apple` (Mac only), `off`).
+- If they pick a CLI tool that isn't installed, offer to install it and help them log in, or pick
+  another (don't install a tool they didn't ask for):
+  - Claude Code: `npm install -g @anthropic-ai/claude-code` then `claude auth login`
+  - Codex: `npm install -g @openai/codex` then `codex login`
+  - Antigravity CLI (`agy`): Mac `curl -fsSL https://antigravity.google/cli/install.sh | sh`, Windows `irm https://antigravity.google/cli/install.ps1 | iex`, then run `agy` once to sign in
+  - Grok: install from x.ai, then `grok login`
+- On an older Mac (Intel, or macOS before 27) Apple isn't a choice: offer `claude`, `chatgpt`,
+  `gemini`, `geminiapi`, `grok`, or `off`.
 
-Without a choice, a new install picks the first of Claude, ChatGPT, Grok that is installed; with
-none, a Mac uses Apple and Windows pastes uncleaned text. Updates keep the current choice. The user
-can switch any time in Settings (menu bar or tray icon > Settings), which also has a
-**Test cleanup AI** button.
+Without a choice, a new install picks the first of Claude, ChatGPT, Gemini, Grok that is installed;
+with none, a newer Mac uses Apple, and Windows / older Macs default to Gemini API (Settings opens
+automatically so they can paste a free Google key or switch to Off). Updates keep the current
+choice. The user can switch any time in Settings (menu bar or tray icon > Settings), which also
+has a **Test cleanup AI** button.
 
 ## Mac
 
@@ -79,8 +93,16 @@ by itself:
    - Run `open "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"` and tell them to
      set **Press Globe (fn) key to** to **Do Nothing**, so macOS doesn't open emoji or its own
      dictation when they hold Fn.
-6. **Cleanup AI.** Check the chosen AI is logged in (see "Cleanup AI choices"), and tell the user
-   which AI cleans up their text and that they can change it in Settings.
+6. **Cleanup AI.** Check the chosen AI works:
+   - Run `"/Applications/Prosperity Voice.app/Contents/MacOS/ProsperityVoice" --status` to confirm
+     the active cleanup engine and tool/key status (never print or ask for the user's API key in chat).
+   - If they chose **Gemini API** (`geminiapi`) and `geminiApiKey=not_set`: Prosperity Voice opens
+     Settings automatically. Tell the user to click **Get a free Gemini API key at Google AI Studio**,
+     sign in with Google, click **Create API key**, paste it into the box in Settings (they'll see
+     **✓ Key saved**), and click **Test cleanup AI**.
+   - For any CLI choice (`claude`, `chatgpt`, `gemini`, `grok`, `apple`): you can verify it live with
+     `"/Applications/Prosperity Voice.app/Contents/MacOS/ProsperityVoice" --clean <choice> "um this is a test"`.
+   - Tell the user which AI cleans up their text and that they can change it any time in Settings.
 7. **Better Apple cleanup (only if they chose Apple, newer Macs only).** Run
    `open ~/prosperity-voice/ios/"Prosperity Voice Helper.shortcut"` yourself and tell them to click
    **Add Shortcut**. This lets the app use Apple's stronger Private Cloud model.
@@ -129,14 +151,20 @@ installed earlier are found:
    to `%LOCALAPPDATA%\Programs\Prosperity Voice`, adds a Start menu shortcut, and starts it. It
    starts by itself at login from then on. It ends with "Done". If it stops with an error, the
    message says what to install or fix; do that and run it again.
-6. **Cleanup AI.** Check the chosen AI is logged in (see "Cleanup AI choices"), and tell the user
-   which AI cleans up their text and that they can change it in Settings.
+6. **Cleanup AI.** Run `& "$env:LOCALAPPDATA\Programs\Prosperity Voice\ProsperityVoice.exe" --status`
+   to confirm the active engine and tool/key status (never read `gemini-key.txt` or ask the user to
+   paste their API key in chat).
+   - If they chose **Gemini API** (`geminiapi`) and `geminiApiKey=not_set`: Prosperity Voice opens
+     Settings automatically. Tell the user to click **Get a free Gemini API key at Google AI Studio**,
+     sign in with Google, click **Create API key**, paste it into the box in Settings (they'll see
+     **✓ Key saved**), and click **Test cleanup AI**.
+   - Otherwise confirm their chosen CLI is logged in (see "Cleanup AI choices") and tell them they
+     can change it any time in Settings.
 7. **Check it's running.** `Get-Process ProsperityVoice` should list it. The last `launch` line in
    `$env:APPDATA\Prosperity Voice\log.txt` should say `hotkey=True mic=True`. If it says `mic=False`, Windows
    sees no microphone: tell the user to plug one in or check Settings > Privacy > Microphone.
-   The chosen cleanup AI is `CleanupEngine` in `$env:APPDATA\Prosperity Voice\settings.json`.
    For a deeper check, `& "$env:LOCALAPPDATA\Programs\Prosperity Voice\ProsperityVoice.exe" --selftest --claude`
-   tests speech and Claude cleanup (use `--chatgpt` or `--grok` for those) (quit the app from the tray first, then start it again after).
+   tests speech and Claude cleanup (use `--chatgpt`, `--gemini`, `--geminiapi`, or `--grok` for those) (quit the app from the tray first, then start it again after).
 8. **Test (the user does this; an agent can't).** Tell the user: click in any text box, hold
    **Right Ctrl**, say a sentence, let go. If Windows asks to let Prosperity Voice use the
    microphone, click **Allow**. The tray icon (bottom right, maybe under the ^ arrow) has Settings

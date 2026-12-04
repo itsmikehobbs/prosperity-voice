@@ -77,7 +77,10 @@ object Cleaner {
             val wrapped = "<${mode.tag}>$piece</${mode.tag}>"
             val raw = if (engine.isCloud) askHedged(engine, wrapped, instructions, settings) else ask(context, engine, wrapped, instructions, settings)
             val out = capitalizeFirst(tidy(raw, mode.tag))
-            if (!accepts(mode, piece, out) || addedNames(piece, out, words).isNotEmpty()) throw rejected()
+            if (!accepts(mode, piece, out)) throw rejected()
+            val n = wordCount(piece)
+            val limit = if (engine.isCloud && n >= 15) maxOf(2, n / 25) else 0
+            if (addedNames(piece, out, words).size > limit) throw rejected()
             return out
         }
 
@@ -241,21 +244,33 @@ object Cleaner {
         return t
     }
 
-    private val commonCapitalized = setOf("I", "OK", "Okay", "Mr", "Mrs", "Ms", "Dr", "AM", "PM")
+    private val commonCapitalized = setOf(
+        "I", "OK", "Okay", "Mr", "Mrs", "Ms", "Dr", "AM", "PM",
+        "AI", "API", "URL", "PDF", "TV", "ID", "CEO", "US", "UK", "USA", "UI", "UX", "HTML", "CSS", "SQL", "JSON", "CLI",
+        "Mac", "iOS", "macOS", "iPhone", "iPad", "ChatGPT", "OpenAI", "Claude", "Gemini", "Google", "Apple", "Windows",
+        "Microsoft", "GitHub", "YouTube", "LinkedIn", "TikTok", "Zoom", "Slack", "WhatsApp", "WordPress", "PayPal",
+        "Grok", "Anthropic", "Codex", "Antigravity"
+    )
 
     /** Capitalized words in the output that were never said (like "Paris" when the speaker asked
      *  about France). A sign the model answered instead of cleaning up. */
     fun addedNames(input: String, output: String, allowed: List<String>): List<String> {
         fun words(s: String) = s.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
-        val known = (words(input) + allowed.flatMap { words(it) }).map { it.lowercase() }.toSet()
+        val inputWords = words(input).map { it.lowercase() }
+        val known = (inputWords + allowed.flatMap { words(it).map { w -> w.lowercase() } }).toMutableSet()
+        for (i in inputWords.indices) {
+            if (i + 1 < inputWords.size) known += inputWords[i] + inputWords[i + 1]
+            if (i + 2 < inputWords.size) known += inputWords[i] + inputWords[i + 1] + inputWords[i + 2]
+        }
         val added = mutableListOf<String>()
         var sentenceStart = true
         for (token in output.split(Regex("\\s+")).filter { it.isNotEmpty() }) {
+            val startsQuote = token[0] in "\"'“‘"
             val word = token.trim { !it.isLetter() }
             val startsSentence = sentenceStart
             sentenceStart = ".!?:".contains(token.last())
-            if (word.length <= 1 || !word[0].isUpperCase() || startsSentence) continue
-            for (part in words(word)) if (part.lowercase() !in known && part !in commonCapitalized) added += part
+            if (word.length <= 1 || !word[0].isUpperCase() || startsSentence || startsQuote) continue
+            for (part in words(word)) if (part.length > 1 && part.lowercase() !in known && part !in commonCapitalized) added += part
         }
         return added
     }

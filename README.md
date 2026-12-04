@@ -2,7 +2,7 @@
 
 Hold a key, talk, let go: your words are cleaned up and pasted into whatever text box you're in.
 For Mac, Windows, iPhone, and Android. No subscription to us: speech-to-text runs on your computer, and cleanup uses
-the AI you already pay for (Claude, ChatGPT, or Grok), or Apple's free AI on a Mac.
+the AI you already use (Claude, ChatGPT, Gemini, or Grok), a free Google Gemini API key, or Apple's free AI on a Mac.
 
 > **AI agents:** if your user gave you this link, they want Prosperity Voice installed (or updated,
 > or removed, if they say so). Follow [INSTALL.md](INSTALL.md) step by step for their computer
@@ -13,9 +13,7 @@ the AI you already pay for (Claude, ChatGPT, or Grok), or Apple's free AI on a M
 
 New to this? Follow the step-by-step guide: **[SETUP.md](SETUP.md)**.
 
-Open Claude Code (the **Code** part of the Claude desktop app) or Codex (in the ChatGPT desktop app), and paste the
-message below. It does the whole install; you only click Allow on a few permission prompts. It
-asks which AI you want for cleanup:
+Open **Claude Code** (the **Code** part of the Claude desktop app), **Codex** (in the ChatGPT desktop app), or **Gemini** (**Antigravity** or **Gemini CLI**), and paste the message below. It does the whole install; you only click Allow on a few permission prompts. It asks which AI you want for cleanup:
 
 > Install this for me: https://github.com/itsmikehobbs/prosperity-voice
 
@@ -48,10 +46,12 @@ and no "unknown developer" warning.
 
 | Choice | Needs | Mac | Windows |
 |---|---|---|---|
-| Claude (Sonnet 5.5) | Claude Code, logged in to your Claude plan | ✓ | ✓ |
+| Claude (latest Sonnet) | Claude Code (`claude`), logged in to your Claude plan | ✓ | ✓ |
 | Apple | Nothing (Apple Intelligence). Needs Apple Silicon and macOS 27+ | ✓ (free) | n/a |
-| ChatGPT (Sol 6.1) | Codex CLI, logged in to your ChatGPT plan | ✓ | ✓ |
-| Grok (4.7) | xAI's `grok` CLI, logged in | ✓ | ✓ |
+| ChatGPT (latest Codex) | Codex CLI (`codex`), logged in to your ChatGPT plan | ✓ | ✓ |
+| Gemini (Antigravity CLI) | Google Antigravity CLI (`agy`), logged in to your Google account | ✓ | ✓ |
+| Gemini API | Free API key from [Google AI Studio](https://aistudio.google.com/apikey) (pasted in Settings) | ✓ (free tier) | ✓ (free tier) |
+| Grok (latest) | xAI's `grok` CLI, logged in | ✓ | ✓ |
 | Off | Nothing | ✓ | ✓ |
 
 Cleanup removes filler words, fixes punctuation and self-corrections ("Tuesday, no wait,
@@ -61,7 +61,7 @@ Thursday" → "Thursday"), and keeps your meaning and wording.
 
 Your voice never leaves your computer: speech-to-text runs locally (Apple's on-device engine on
 newer Macs, Whisper on older Macs and Windows). The transcript goes only to the cleanup AI you pick, through that
-company's own tool on your account. History is saved only on your computer and can be turned off.
+company's own tool on your account (if you use the free **Gemini API** tier, Google may review free-tier prompts to improve its products). History is saved only on your computer and can be turned off.
 
 ## iPhone
 
