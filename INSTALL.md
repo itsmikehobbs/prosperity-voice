@@ -48,9 +48,9 @@ recommend one they already have and use.
   Windows; choices: `claude`, `chatgpt`, `gemini`, `geminiapi`, `grok`, `apple` (Mac only), `off`).
 - If they pick a CLI tool that isn't installed, offer to install it and help them log in, or pick
   another (don't install a tool they didn't ask for):
-  - Claude Code: `npm install -g @anthropic-ai/claude-code` then `claude auth login`
-  - Codex: `npm install -g @openai/codex` then `codex login`
-  - Antigravity CLI (`agy`): Mac `curl -fsSL https://antigravity.google/cli/install.sh | sh`, Windows `irm https://antigravity.google/cli/install.ps1 | iex`, then run `agy` once to sign in
+  - Claude Code (no Node.js needed): Mac `curl -fsSL https://claude.ai/install.sh | bash`, Windows `irm https://claude.ai/install.ps1 | iex`, then `claude auth login`
+  - Codex: `npm install -g @openai/codex` then `codex login` (if `npm` isn't installed: Mac `brew install --cask codex` or install Node.js; Windows `winget install --id OpenJS.NodeJS.LTS -e --accept-package-agreements --accept-source-agreements`, refresh PATH, then `npm install -g @openai/codex`)
+  - Antigravity CLI (`agy`, no Node.js needed): Mac `curl -fsSL https://antigravity.google/cli/install.sh | sh`, Windows `irm https://antigravity.google/cli/install.ps1 | iex`, then run `agy` once to sign in
   - Grok: install from x.ai, then `grok login`
 - On an older Mac (Intel, or macOS before 27) Apple isn't a choice: offer `claude`, `chatgpt`,
   `gemini`, `geminiapi`, `grok`, or `off`.
